@@ -25,13 +25,14 @@ November 13 v0.1 baseline; its remaining-feature list is superseded by current c
 | Native artifact bounds | All three real `.rl` stores are below 100 MB |
 | Browser artifact bounds | All three real JSON seeds are strictly below 2,000,000 bytes |
 
-These are completed local observations, not remote CI results. The installed-wheel
+Local observations are listed above. The [Linux release workflow](https://github.com/James-Begin/BlastRadius/actions/runs/43652971981)
+passed all six jobs for engineering commit `97847be86316240fb0bb699392f4edf7216cdd2b`: Python 3.10/3.12/3.13,
+installed-wheel packaging, the real signed native extension and the studio. The installed-wheel
 smoke exercised index, both impact roots, search, advisory triage, identical JSON
 export and MCP help outside the source checkout. Browser review covered widths
 1440px, 390px and 858px; no horizontal page overflow was observed.
-The repository workflow defines Linux Python 3.10, 3.12 and 3.13 tests plus a clean
-installed-wheel smoke test; defining a workflow does not establish that its remote
-run passed for this revision.
+The successful workflow includes actual npm/WASM tests and a production build;
+it does not substitute for the manual browser observations.
 
 ## Saved real datasets
 
@@ -79,11 +80,21 @@ cache hits, startup and file loading are not database query benchmarks. No claim
 sub-millisecond end-to-end analysis, a fixed CVE-noise reduction, or complete runtime
 coverage follows from these observations.
 
-## Pending release observations
+## Publication and remaining presentation work
 
-- Remote CI outcomes for the final pull-request revision.
-- Deployed preview URL, access scope and production-load smoke check.
-- Recorded walkthrough video and final submission actions.
+[BlastRadius Studio](https://blastradius-studio-jbegin.lovely-vine-4439.chatgpt.site) was published successfully as Site version 1
+from source commit `4329c4a09517e360328a97fb7dec1888914fc9a9`. Access remains owner-only,
+with no invited viewers or groups. The browser reached the ChatGPT sign-in gate;
+production app interactions could not be tested in that signed-out session. The
+same production assets passed the local browser review.
+
+[Desktop capture](screenshots/studio-desktop.jpg), [mobile capture](screenshots/studio-mobile.jpg)
+and [858px capture](screenshots/studio-858.jpg) record the reviewed local build.
+The independent finish review cleared its identified layout fixes; the reviewer
+authored QueryView, which was integrated and browser-verified by the primary agent.
+
+A walkthrough script and submission draft are prepared. A recorded video,
+judge-accessible sharing and the final hackathon submission remain unfinished.
 
 ## Hackathon source recheck
 

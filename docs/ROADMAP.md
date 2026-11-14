@@ -27,11 +27,11 @@ The original plan's performance estimates and prior-art claims are not acceptanc
 - [x] Final React/WASM studio checks: worker hydration, four modes, search, inspector and EXPLAIN
 - [x] Browser keyboard/responsive/error-state review and production build verification
 - [x] Final complete local Python matrix, installed-wheel and real-extension checks recorded
-- [ ] Publish a reviewed studio preview and record its exact access requirements
+- [x] Publish the reviewed studio and record owner-only access and signed-out verification limit
 - [x] Two-minute walkthrough script prepared from real dataset counts
 - [x] Devpost-ready submission draft prepared; not submitted
 - [ ] Record and review the walkthrough video; a script is not a recorded artifact
-- [ ] Prepare final submission copy and screenshots from verified behavior
+- [x] Prepare final submission draft and screenshots from verified local behavior
 - [ ] User-controlled publication, repository topic and hackathon submission actions
 
 ## Deliberate coverage limits

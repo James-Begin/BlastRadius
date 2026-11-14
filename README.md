@@ -8,7 +8,9 @@ command extension.
 The v0.2.0 platform includes package/advisory analysis, local semantic search, three
 pinned real-world datasets and a working React/WASM studio in `web/`. Local backend
 and browser checks are recorded in [platform validation](docs/PLATFORM_VALIDATION.md);
-preview deployment remains pending.
+[Open the owner-only studio](https://blastradius-studio-jbegin.lovely-vine-4439.chatgpt.site) with your ChatGPT account.
+The deployment succeeded; this automation session could verify its sign-in gate only.
+The same production build passed the local browser checks.
 
 ## First result
 
@@ -21,7 +23,7 @@ cd BlastRadius
 uv sync --frozen
 
 uv run blast-radius impact api/pricing.py --db demos/checkout.rl --hops 3
-uv run blast-radius impact CHECKOUT_ENABLED --db demos/checkout.rl
+uv run blast-radius impact EnvVar:CHECKOUT_ENABLED --db demos/checkout.rl
 uv run blast-radius search checkout --db demos/checkout.rl --no-semantic
 ```
 

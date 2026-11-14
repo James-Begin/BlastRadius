@@ -1,7 +1,7 @@
 # BlastRadius — submission draft
 
-**Draft only.** This document has not been submitted. Local release checks are complete; remote CI, deployment and judge-access details
-are still pending. Dataset measurements below describe the committed pinned snapshots.
+**Draft only.** This document has not been submitted. Local release checks and Linux CI passed; the studio is deployed with owner-only access.
+Judge-accessible sharing and the final submission remain pending. Dataset measurements below describe the committed pinned snapshots.
 
 ## Title and tagline
 
@@ -125,9 +125,9 @@ results from the selected snapshots and stay within two minutes.
 
 - Source repository: [James-Begin/BlastRadius](https://github.com/James-Begin/BlastRadius).
   This draft makes no assertion that its current visibility meets submission requirements.
-- Planned owner-only Sites preview:
+- Deployed owner-only Sites studio:
   [BlastRadius Studio](https://blastradius-studio-jbegin.lovely-vine-4439.chatgpt.site).
-  Deployment is pending. This is not a verified judge-accessible demo link.
+  Deployment succeeded; ChatGPT sign-in is required. This is not a verified judge-accessible demo link.
 - Setup and implementation details: [README](../README.md) and
   [native extension/MCP guide](EXTENSION.md).
 - Local validation: [PLATFORM_VALIDATION.md](PLATFORM_VALIDATION.md).
