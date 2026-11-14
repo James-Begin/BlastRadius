@@ -258,7 +258,7 @@
   "metadata": {
     "blastradius_version": "0.1.0",
     "git": {
-      "commit": "102c87e0944029286afadd51c83fb9c74831e640",
+      "commit": "7043e514ad0b10778a089656ed662ada75038b64",
       "indexed_subdirectory": "examples/checkout",
       "root_commits": [
         "102c87e0944029286afadd51c83fb9c74831e640"

@@ -36,8 +36,24 @@ def add_cochange_edges(
     history. A large commit is excluded from both numerator and denominator.
     This association is evidence to investigate, never a proven dependency.
     """
-    if max_commits < 1 or min_shared < 1 or not 0 <= min_confidence <= 1:
+    if (
+        type(max_commits) is not int
+        or max_commits < 1
+        or type(min_shared) is not int
+        or min_shared < 1
+        or isinstance(min_confidence, bool)
+        or not isinstance(min_confidence, (int, float))
+        or not 0 <= min_confidence <= 1
+    ):
         raise ValueError("History limits must be positive and confidence must be between 0 and 1")
+
+    # Re-analysis replaces the previous window and thresholds, including when
+    # Git becomes unavailable. Stale associations must not look like new evidence.
+    graph.remove_edges("CO_CHANGED_WITH")
+    graph.metadata.pop("history", None)
+    graph.warnings[:] = [
+        warning for warning in graph.warnings if not warning.startswith("Git co-change")
+    ]
 
     files = {
         node.properties["path"]: node.id
@@ -66,14 +82,18 @@ def add_cochange_edges(
     latest: dict[tuple[str, str], str] = {}
     skipped = 0
     scanned = 0
+    indexed_commits = 0
     try:
         # Commit hashes contain no whitespace; filenames always use NUL framing.
         # Reading each tree separately avoids treating a filename as a log marker.
         root_text = os.fsdecode(_git(repo, "rev-parse", "--show-toplevel"))
         git_root = Path(root_text.removesuffix("\n")).resolve()
         prefix = repo.resolve().relative_to(git_root)
-        commits = _git(repo, "rev-list", "--no-merges", f"--max-count={max_commits}", "HEAD")
-        for raw_sha in commits.splitlines():
+        shallow = _git(repo, "rev-parse", "--is-shallow-repository").strip() == b"true"
+        commits = _git(repo, "rev-list", "--no-merges", f"--max-count={max_commits + 1}", "HEAD")
+        commit_ids = commits.splitlines()
+        truncated = len(commit_ids) > max_commits
+        for raw_sha in commit_ids[:max_commits]:
             sha = raw_sha.decode("ascii")
             raw_paths = _git(
                 git_root,
@@ -102,6 +122,7 @@ def add_cochange_edges(
                 if relative in files:
                     changed.add(files[relative])
             counts.update(changed)
+            indexed_commits += bool(changed)
             for pair in combinations(sorted(changed), 2):
                 if find(pair[0]) != find(pair[1]):
                     shared[pair] += 1
@@ -112,11 +133,25 @@ def add_cochange_edges(
 
     graph.metadata["history"] = {
         "commits_scanned": scanned,
+        "commits_analyzed": scanned - skipped,
+        "commits_with_indexed_files": indexed_commits,
         "max_commits": max_commits,
+        "truncated": truncated,
+        "shallow": shallow,
         "large_commits_skipped": skipped,
         "min_shared": min_shared,
         "min_confidence": min_confidence,
     }
+    if truncated:
+        graph.warnings.append(
+            f"Git co-change: analyzed only the latest {max_commits} non-merge commits; "
+            "confidence applies to this history window"
+        )
+    if shallow:
+        graph.warnings.append(
+            "Git co-change: shallow repository history is incomplete; "
+            "confidence applies only to the available history"
+        )
     if skipped:
         graph.warnings.append(
             f"Git co-change: skipped {skipped} commits touching more than {MAX_CHANGESET} files"

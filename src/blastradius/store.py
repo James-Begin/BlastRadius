@@ -11,6 +11,7 @@ from pathlib import Path
 import relate
 
 from .graph import SCHEMA_VERSION, Graph
+from .paths import validate_output_path, validate_seed_destination
 
 
 def read_graph(database: Path) -> Graph:
@@ -19,13 +20,22 @@ def read_graph(database: Path) -> Graph:
             "MATCH (s:BlastRadiusSnapshot {id: 'snapshot'}) RETURN s.schema_version AS version, "
             "s.metadata AS metadata, s.warnings AS warnings"
         ).fetchall()
-        if len(snapshots) != 1 or snapshots[0]["version"] != SCHEMA_VERSION:
+        if (
+            len(snapshots) != 1
+            or type(snapshots[0]["version"]) is not int
+            or snapshots[0]["version"] != SCHEMA_VERSION
+        ):
             raise ValueError("Not a supported BlastRadius store; index the repository again")
         snapshot = snapshots[0]
+        try:
+            metadata = json.loads(snapshot["metadata"])
+            warnings = json.loads(snapshot["warnings"])
+        except (TypeError, ValueError, RecursionError) as error:
+            raise ValueError("Invalid BlastRadius snapshot metadata; index again") from error
         data = {
             "schema_version": snapshot["version"],
-            "metadata": json.loads(snapshot["metadata"]),
-            "warnings": json.loads(snapshot["warnings"]),
+            "metadata": metadata,
+            "warnings": warnings,
             "nodes": [],
             "edges": [],
         }
@@ -33,6 +43,8 @@ def read_graph(database: Path) -> Graph:
             "MATCH (n:Entity) RETURN n.id AS id, labels(n) AS labels, properties(n) AS properties"
         ).fetchall():
             properties = dict(row["properties"])
+            if "id" not in properties:
+                raise ValueError("Invalid entity without an id; index the repository again")
             properties.pop("id")
             labels = [label for label in row["labels"] if label != "Entity"]
             if len(labels) != 1:
@@ -50,6 +62,11 @@ def read_graph(database: Path) -> Graph:
 
 def write_graph(graph: Graph, database: Path) -> None:
     """Build a fresh store, then replace the previous BlastRadius snapshot atomically."""
+    database = Path(database)
+    validate_output_path(database)
+    # Public dataclasses can have been mutated since add_node/add_edge validated
+    # them. Validate and detach the entire snapshot before interpolating identifiers.
+    graph = Graph.from_dict(graph.to_dict())
     database = database.resolve()
     if database.suffix != ".rl":
         raise ValueError("The database path must end in .rl")
@@ -103,5 +120,17 @@ def write_graph(graph: Graph, database: Path) -> None:
 
 
 def export_seed(graph: Graph, destination: Path) -> None:
+    destination = Path(destination)
+    validate_seed_destination(destination)
+    content = json.dumps(graph.to_dict(), indent=2, sort_keys=True, allow_nan=False) + "\n"
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(json.dumps(graph.to_dict(), indent=2, sort_keys=True) + "\n")
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=".blastradius-", suffix=".seed.json", dir=destination.parent
+    )
+    path = Path(temporary)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            output.write(content)
+        path.replace(destination)
+    finally:
+        path.unlink(missing_ok=True)

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 import relate
+
+from .graph import SCHEMA_VERSION
 
 
 class EntityNotFound(ValueError):
@@ -52,38 +55,74 @@ class ImpactAnalyzer:
             )
         return rows[0]
 
+    def _check_store(self, connection) -> None:
+        rows = self._query(
+            connection,
+            "MATCH (s:BlastRadiusSnapshot {id: 'snapshot'}) RETURN s.schema_version AS version",
+            {},
+        )
+        if (
+            len(rows) != 1
+            or type(rows[0]["version"]) is not int
+            or rows[0]["version"] != SCHEMA_VERSION
+        ):
+            raise ValueError("Not a supported BlastRadius store; index the repository again")
+
     def impact(self, entities: list[str], *, hops: int = 3, max_results: int = 500) -> dict:
-        if not 1 <= hops <= 8:
+        if type(hops) is not int or not 1 <= hops <= 8:
             raise ValueError("hops must be between 1 and 8")
-        if max_results < 1:
+        if type(max_results) is not int or max_results < 1:
             raise ValueError("max_results must be positive")
-        if not entities:
-            raise ValueError("At least one entity is required")
+        if (
+            not isinstance(entities, (list, tuple))
+            or not entities
+            or any(not isinstance(entity, str) or not entity for entity in entities)
+        ):
+            raise ValueError("At least one entity id or name string is required")
         self.elapsed_ms = 0.0
         with relate.connect(str(self.database), read_only=True) as connection:
-            roots = [self._resolve(connection, entity) for entity in dict.fromkeys(entities)]
+            self._check_store(connection)
+            resolved = [self._resolve(connection, entity) for entity in dict.fromkeys(entities)]
+            roots = list({root["id"]: root for root in resolved}.values())
             paths: dict[str, list[dict]] = {}
             file_names: dict[str, str] = {}
             anchors: set[str] = set()
-            for root in roots:
+            seeds: dict[str, list[dict]] = {}
+
+            def evidence_key(path: list[dict]) -> str:
+                return json.dumps(path, sort_keys=True)
+
+            def remember_file(node_id: str, path: Any) -> None:
+                if not isinstance(path, str):
+                    raise ValueError(f"Invalid File path in saved index: {node_id}")
+                file_names[node_id] = path
+
+            # Resolve anchors before growing a single breadth-first frontier.
+            # Seed and dependency candidates at the same depth compete together
+            # for the result cap, with deterministic evidence ties.
+            for root in sorted(roots, key=lambda item: item["id"]):
                 root_id = root["id"]
                 labels = root["labels"]
                 if "File" in labels:
                     paths[root_id] = []
-                    file_names[root_id] = root["properties"]["path"]
+                    remember_file(root_id, root["properties"].get("path"))
                     anchors.add(root_id)
                 elif "Symbol" in labels:
                     rows = self._query(
                         connection,
                         "MATCH (f:File)-[:DECLARES]->(s:Entity {id: $id}) "
-                        "RETURN f.id AS id, f.path AS path",
+                        "RETURN DISTINCT f.id AS id, f.path AS path ORDER BY f.id",
                         {"id": root_id},
                     )
+                    if len(rows) != 1:
+                        raise ValueError(
+                            f"Symbol must have one declaring File in the index: {root_id}"
+                        )
                     for row in rows:
                         paths[row["id"]] = []
-                        file_names[row["id"]] = row["path"]
+                        remember_file(row["id"], row["path"])
                         anchors.add(row["id"])
-                else:
+                elif "EnvVar" in labels or "Endpoint" in labels:
                     rows = self._query(
                         connection,
                         "MATCH (f:File)-[r:READS_ENV|DECLARES_ENV|CALLS_ROUTE|EXPOSES_ROUTE]->"
@@ -91,53 +130,57 @@ class ImpactAnalyzer:
                         "type(r) AS type, properties(r) AS evidence ORDER BY f.id, type(r)",
                         {"id": root_id},
                     )
-                    for row in rows:
-                        paths.setdefault(
-                            row["id"],
-                            [
-                                {
-                                    "source": row["id"],
-                                    "target": root_id,
-                                    "type": row["type"],
-                                    **row["evidence"],
-                                }
-                            ],
-                        )
-                        file_names[row["id"]] = row["path"]
-            changed_files = sorted(paths)
-            initial_affected = sorted(set(paths) - anchors)
-            truncated = len(initial_affected) > max_results
-            if truncated:
-                retained = anchors | set(initial_affected[:max_results])
-                paths = {node: path for node, path in paths.items() if node in retained}
-                file_names = {node: path for node, path in file_names.items() if node in retained}
+                    for row in sorted(rows, key=lambda item: json.dumps(item, sort_keys=True)):
+                        candidate = [
+                            {
+                                **row["evidence"],
+                                "source": row["id"],
+                                "target": root_id,
+                                "type": row["type"],
+                            }
+                        ]
+                        previous = seeds.get(row["id"])
+                        if previous is None or evidence_key(candidate) < evidence_key(previous):
+                            seeds[row["id"]] = candidate
+                        remember_file(row["id"], row["path"])
+                else:
+                    raise ValueError(f"Impact is unsupported for this entity type: {root_id}")
+            changed_files = sorted(anchors | set(seeds))
+            truncated = False
             # Each frontier contains only files at one depth. Every file is visited once.
             for depth in range(hops):
                 frontier = sorted(node for node, path in paths.items() if len(path) == depth)
-                if not frontier:
-                    continue
-                rows = self._query(
-                    connection,
-                    "MATCH (f:File)-[r:DEPENDS_ON]->(target:File) WHERE target.id IN $frontier "
-                    "RETURN f.id AS id, f.path AS path, target.id AS target, "
-                    "properties(r) AS evidence ORDER BY f.id, target.id",
-                    {"frontier": frontier},
-                )
+                candidates = dict(seeds) if depth == 0 else {}
+                rows = []
+                if frontier:
+                    rows = self._query(
+                        connection,
+                        "MATCH (f:File)-[r:DEPENDS_ON]->(target:File) WHERE target.id IN $frontier "
+                        "RETURN f.id AS id, f.path AS path, target.id AS target, "
+                        "properties(r) AS evidence ORDER BY f.id, target.id",
+                        {"frontier": frontier},
+                    )
                 for row in rows:
                     if row["id"] in paths:
                         continue
-                    if len(paths) - len(anchors) >= max_results:
-                        truncated = True
-                        continue
-                    paths[row["id"]] = paths[row["target"]] + [
+                    candidate = paths[row["target"]] + [
                         {
+                            **row["evidence"],
                             "source": row["id"],
                             "target": row["target"],
                             "type": "DEPENDS_ON",
-                            **row["evidence"],
                         }
                     ]
-                    file_names[row["id"]] = row["path"]
+                    previous = candidates.get(row["id"])
+                    if previous is None or evidence_key(candidate) < evidence_key(previous):
+                        candidates[row["id"]] = candidate
+                    remember_file(row["id"], row["path"])
+                candidates = {node: path for node, path in candidates.items() if node not in paths}
+                available = max_results - (len(paths) - len(anchors))
+                ordered = sorted(candidates)
+                truncated |= len(ordered) > available
+                for node in ordered[:available]:
+                    paths[node] = candidates[node]
             ghosts = self._query(
                 connection,
                 "MATCH (f:File)-[r:CO_CHANGED_WITH]->(partner:File) WHERE f.id IN $files "
@@ -153,18 +196,27 @@ class ImpactAnalyzer:
             return {
                 "roots": roots,
                 "affected": affected,
-                "co_change_warnings": [ghost for ghost in ghosts if ghost["id"] not in paths],
-                "suggested_tests": sorted({path for path in file_names.values() if _is_test(path)}),
+                "co_change_warnings": [
+                    ghost
+                    for ghost in sorted(ghosts, key=lambda row: json.dumps(row, sort_keys=True))
+                    if ghost["id"] not in paths
+                ],
+                "suggested_tests": sorted(
+                    {file_names[node] for node in paths if _is_test(file_names[node])}
+                ),
                 "hops": hops,
                 "truncated": truncated,
                 "engine_elapsed_ms": round(self.elapsed_ms, 4),
             }
 
     def search(self, text: str, *, limit: int = 25) -> dict[str, Any]:
-        if not 1 <= limit <= 200:
+        if not isinstance(text, str):
+            raise ValueError("Search text must be a string")
+        if type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError("limit must be between 1 and 200")
         self.elapsed_ms = 0.0
         with relate.connect(str(self.database), read_only=True) as connection:
+            self._check_store(connection)
             rows = self._query(
                 connection,
                 "MATCH (n:Entity) WHERE toLower(n.id) CONTAINS toLower($text) "

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -152,6 +153,25 @@ def test_audit_keeps_both_paths_for_staged_rename(project: Path, tmp_path: Path,
     assert "frontend/api.ts" in {item["path"] for item in result["affected"]}
 
 
+def test_audit_base_includes_committed_changes_and_current_worktree(
+    project: Path, tmp_path: Path, capsys
+):
+    base = git(project, "rev-parse", "HEAD").strip()
+    backend = project / "backend" / "main.py"
+    backend.write_text(backend.read_text() + "# committed since base\n")
+    git(project, "add", "backend/main.py")
+    git(project, "commit", "-qm", "Backend changed since base")
+    database = tmp_path / "shop.rl"
+    index(project, database, capsys, "--no-history")
+    config = project / "backend" / "config.py"
+    config.write_text(config.read_text() + "# still unstaged\n")
+
+    assert main(["audit", str(project), "--base", base, "--db", str(database), "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["changed_files"] == ["backend/config.py", "backend/main.py"]
+    assert "frontend/api.ts" in {item["path"] for item in result["affected"]}
+
+
 @pytest.mark.parametrize(
     "arguments, message",
     [
@@ -240,3 +260,79 @@ def test_audit_warns_for_legacy_index_without_identity(project: Path, tmp_path: 
     assert main(["audit", str(project), "--db", str(database), "--json"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert any("no Git repository identity" in warning for warning in result["warnings"])
+
+
+def test_seed_refuses_source_overwrite_before_database_rebuild(
+    project: Path, tmp_path: Path, capsys
+):
+    database = tmp_path / "shop.rl"
+    index(project, database, capsys, "--no-history")
+    before = database.read_bytes()
+    source = project / "backend" / "main.py"
+    content = source.read_text() + "# preserve this source change\n"
+    source.write_text(content)
+    assert main(["index", str(project), "--db", str(database), "--seed", str(source)]) == 1
+    assert "Refusing to overwrite" in capsys.readouterr().err
+    assert source.read_text() == content
+    assert database.read_bytes() == before
+
+
+def test_export_rejects_unrelated_files_and_symlinks_but_can_replace_seeds(
+    project: Path, tmp_path: Path, capsys
+):
+    database = tmp_path / "shop.rl"
+    seed = tmp_path / "shop.seed.json"
+    index(project, database, capsys, "--seed", str(seed), "--no-history")
+    unrelated = tmp_path / "settings.json"
+    unrelated.write_text('{"application": "preserve"}\n')
+    assert main(["export", str(unrelated), "--db", str(database)]) == 1
+    assert "Refusing to overwrite" in capsys.readouterr().err
+    assert unrelated.read_text() == '{"application": "preserve"}\n'
+    alias = tmp_path / "alias.json"
+    alias.symlink_to(seed)
+    assert main(["export", str(alias), "--db", str(database)]) == 1
+    assert "symbolic link" in capsys.readouterr().err
+    assert main(["export", str(seed), "--db", str(database)]) == 0
+    capsys.readouterr()
+
+
+def test_export_refuses_native_database_hardlink(project: Path, tmp_path: Path, capsys):
+    database = tmp_path / "shop.rl"
+    index(project, database, capsys, "--no-history")
+    alias = tmp_path / "native-alias.json"
+    os.link(database, alias)
+    before = database.read_bytes()
+    assert main(["export", str(alias), "--db", str(database)]) == 1
+    assert "must differ" in capsys.readouterr().err
+    assert database.read_bytes() == before
+
+
+def test_output_refuses_custom_git_metadata_directory(project: Path, tmp_path: Path, capsys):
+    database = tmp_path / "shop.rl"
+    index(project, database, capsys, "--no-history")
+    metadata = tmp_path / "git-metadata"
+    (project / ".git").rename(metadata)
+    (project / ".git").write_text(f"gitdir: {metadata}\n")
+    destination = metadata / "graph.seed.json"
+    assert main(["export", str(destination), "--db", str(database)]) == 1
+    assert "Git repository internals" in capsys.readouterr().err
+    assert not destination.exists()
+
+
+def test_repository_and_tracked_filenames_preserve_whitespace(
+    project: Path, tmp_path: Path, capsys
+):
+    moved = tmp_path / "shop with trailing whitespace \n"
+    project.rename(moved)
+    special = moved / "backend" / "a\nwith space.py"
+    special.write_text("value = 1\n")
+    git(moved, "add", ".")
+    git(moved, "commit", "-qm", "A filename with whitespace")
+    database = tmp_path / "shop.rl"
+    result = index(moved, database, capsys, "--no-history")
+    assert result["metadata"]["git"]["indexed_subdirectory"] == ""
+    special.write_text("value = 2\n")
+    assert main(["audit", str(moved), "--db", str(database), "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["changed_files"] == ["backend/a\nwith space.py"]
+    assert result["unindexed_changes"] == []

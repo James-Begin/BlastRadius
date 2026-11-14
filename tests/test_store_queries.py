@@ -251,3 +251,201 @@ def test_result_limit_also_applies_to_initial_boundary_fanout(tmp_path: Path) ->
 def test_impact_rejects_invalid_bounds(dependency_database: Path, kwargs: dict) -> None:
     with pytest.raises(ValueError):
         ImpactAnalyzer(dependency_database).impact(["core.py"], **kwargs)
+
+
+def test_mixed_boundary_and_file_roots_share_one_capped_frontier(tmp_path: Path) -> None:
+    graph = Graph()
+    root = file(graph, "root.py")
+    earlier = file(graph, "a.py")
+    later = file(graph, "z.py")
+    env = graph.add_node("EnvVar", "KEY", name="KEY")
+    graph.add_edge(earlier, "DEPENDS_ON", root)
+    graph.add_edge(later, "READS_ENV", env)
+    analyzer = ImpactAnalyzer(save(graph, tmp_path))
+
+    result = analyzer.impact(["KEY", "root.py"], max_results=1)
+
+    assert [item["path"] for item in result["affected"]] == ["a.py"]
+    assert result["truncated"] is True
+
+
+def test_evidence_ties_ignore_root_order_and_preserve_structural_fields(tmp_path: Path) -> None:
+    graph = Graph()
+    root = file(graph, "root.py")
+    dependent = file(graph, "dependent.py")
+    env = graph.add_node("EnvVar", "KEY", name="KEY")
+    graph.add_edge(dependent, "READS_ENV", env, line=5)
+    graph.add_edge(dependent, "DEPENDS_ON", root, line=9)
+    graph.add_edge(dependent, "DEPENDS_ON", root, line=2)
+    graph.edges[-1].properties.update(source="spoofed", target="spoofed", type="spoofed")
+    analyzer = ImpactAnalyzer(save(graph, tmp_path))
+
+    left = analyzer.impact(["KEY", "root.py"])
+    right = analyzer.impact(["root.py", "KEY"])
+
+    assert left["affected"] == right["affected"]
+    assert left["affected"][0]["hops"] == 1
+    assert left["affected"][0]["evidence"][0]["source"] == "File:dependent.py"
+
+
+def test_parallel_dependencies_choose_stable_evidence_independent_of_insert_order(
+    tmp_path: Path,
+) -> None:
+    graph = Graph()
+    root = file(graph, "root.py")
+    dependent = file(graph, "dependent.py")
+    graph.add_edge(dependent, "DEPENDS_ON", root, line=9)
+    graph.add_edge(dependent, "DEPENDS_ON", root, line=2)
+    database = save(graph, tmp_path)
+    first = ImpactAnalyzer(database).impact([root])["affected"]
+    graph.edges.reverse()
+    write_graph(graph, database)
+    second = ImpactAnalyzer(database).impact([root])["affected"]
+    assert first == second
+    assert first[0]["evidence"][0]["line"] == 2
+
+
+def test_root_aliases_resolve_to_one_entity(dependency_database: Path) -> None:
+    result = ImpactAnalyzer(dependency_database).impact(["core.py", "File:core.py"])
+    assert [root["id"] for root in result["roots"]] == ["File:core.py"]
+
+
+@pytest.mark.parametrize("kwargs", [{"hops": 1.5}, {"hops": True}, {"max_results": 1.5}])
+def test_impact_rejects_noninteger_bounds(dependency_database: Path, kwargs: dict) -> None:
+    with pytest.raises(ValueError):
+        ImpactAnalyzer(dependency_database).impact(["core.py"], **kwargs)
+
+
+@pytest.mark.parametrize("entities", ["core.py", [None], [1], [], [""]])
+def test_impact_rejects_invalid_entity_arguments(dependency_database: Path, entities) -> None:
+    with pytest.raises(ValueError):
+        ImpactAnalyzer(dependency_database).impact(entities)
+
+
+def test_search_validates_public_argument_types(dependency_database: Path) -> None:
+    analyzer = ImpactAnalyzer(dependency_database)
+    for text, limit in [(None, 1), ("core", True), ("core", 1.5)]:
+        with pytest.raises(ValueError):
+            analyzer.search(text, limit=limit)
+
+
+def test_orphan_symbol_and_unsupported_root_fail_explicitly(tmp_path: Path) -> None:
+    graph = Graph()
+    symbol = graph.add_node("Symbol", "orphan", name="orphan")
+    service = graph.add_node("Service", "future", name="future")
+    analyzer = ImpactAnalyzer(save(graph, tmp_path))
+    with pytest.raises(ValueError, match="one declaring File"):
+        analyzer.impact([symbol])
+    with pytest.raises(ValueError, match="unsupported"):
+        analyzer.impact([service])
+
+
+def test_public_analyzer_rejects_an_unrelated_native_database(tmp_path: Path) -> None:
+    database = tmp_path / "unrelated.rl"
+    with relate.connect(str(database)) as connection:
+        connection.execute("CREATE (:Entity:File {id: 'File:a.py', path: 'a.py'})")
+    analyzer = ImpactAnalyzer(database)
+    for query in (lambda: analyzer.impact(["a.py"]), lambda: analyzer.search("a")):
+        with pytest.raises(ValueError, match="supported BlastRadius store"):
+            query()
+
+
+def test_native_roundtrip_preserves_supported_property_types(tmp_path: Path) -> None:
+    graph = Graph(metadata={"nullable": None, "nested": {"items": [1, "two", None]}})
+    node = file(graph, "a.py")
+    graph.nodes[node].properties.update(
+        low=-(2**63),
+        high=2**63 - 1,
+        flag=True,
+        fraction=0.125,
+        empty=[],
+        ints=[1, 2],
+        floats=[0.5, 1.25],
+        flags=[True, False],
+        strings=["one", "two"],
+    )
+    assert read_graph(save(graph, tmp_path)).to_dict() == graph.to_dict()
+
+
+def test_invalid_mutated_graph_does_not_replace_existing_store(tmp_path: Path) -> None:
+    graph = Graph()
+    file(graph, "a.py")
+    database = save(graph, tmp_path)
+    before = database.read_bytes()
+    graph.nodes["File:a.py"].properties["nullable"] = None
+    with pytest.raises(ValueError, match="without null"):
+        write_graph(graph, database)
+    assert database.read_bytes() == before
+    assert list(tmp_path.glob(".blastradius-*")) == []
+
+
+def test_native_write_failure_keeps_previous_snapshot_and_cleans_temporary_file(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    graph = Graph()
+    file(graph, "a.py")
+    database = save(graph, tmp_path)
+    before = database.read_bytes()
+    native_connect = relate.connect
+
+    class FailingConnection:
+        def __init__(self, *args, **kwargs):
+            self.inner = native_connect(*args, **kwargs)
+
+        def __enter__(self):
+            self.inner.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.inner.__exit__(*args)
+
+        @property
+        def autocommit(self):
+            return self.inner.autocommit
+
+        @autocommit.setter
+        def autocommit(self, value):
+            self.inner.autocommit = value
+
+        def execute(self, statement, *args):
+            if statement.startswith("CREATE (:BlastRadiusSnapshot"):
+                raise OSError("simulated interrupted write")
+            return self.inner.execute(statement, *args)
+
+    monkeypatch.setattr("blastradius.store.relate.connect", FailingConnection)
+    with pytest.raises(OSError, match="interrupted"):
+        write_graph(graph, database)
+    assert database.read_bytes() == before
+    assert list(tmp_path.glob(".blastradius-*")) == []
+
+
+def test_seed_replace_failure_keeps_previous_export(tmp_path: Path, monkeypatch) -> None:
+    graph = Graph()
+    file(graph, "a.py")
+    destination = tmp_path / "seed.json"
+    export_seed(graph, destination)
+    before = destination.read_bytes()
+    original_replace = Path.replace
+
+    def fail_replace(path, target):
+        if path.suffix == ".json" and path.name.startswith(".blastradius-"):
+            raise OSError("simulated interrupted export")
+        return original_replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError, match="interrupted"):
+        export_seed(graph, destination)
+    assert destination.read_bytes() == before
+    assert list(tmp_path.glob(".blastradius-*")) == []
+
+
+def test_malformed_native_snapshot_fails_cleanly(tmp_path: Path) -> None:
+    database = tmp_path / "malformed.rl"
+    with relate.connect(str(database)) as connection:
+        connection.execute(
+            "CREATE (:BlastRadiusSnapshot {id: 'snapshot', schema_version: 1, "
+            "metadata: 'null', warnings: '[]'})"
+        )
+    with pytest.raises(ValueError, match="metadata must be a map"):
+        read_graph(database)

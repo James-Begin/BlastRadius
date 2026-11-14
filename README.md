@@ -64,7 +64,9 @@ uv run blast-radius export .blastradius/export.seed.json
 
 `--db` defaults to `.blastradius/project.rl` under the current working directory.
 Indexing rebuilds a BlastRadius store atomically. It refuses to replace an unrelated
-Relate store. Use exact entity ids when a short name matches multiple entities.
+Relate store. Seed/export destinations may replace existing valid BlastRadius seeds;
+other existing files are preserved. Generated artifacts cannot target Git metadata
+or symbolic links. Use exact entity ids when a short name matches multiple entities.
 
 The audit uses the saved index and tracked Git changes. Re-index when imports,
 routes or other dependency declarations change. Deleted, unsupported or ignored files
@@ -87,6 +89,7 @@ rejected; missing identity or shallow-history limitations produce warnings.
 The indexer reads files without importing or executing repository code. It respects
 nested `.gitignore` rules, skips symlinks, common generated/vendor directories,
 binaries and files larger than 1 MB. Syntax and read failures produce warnings.
+Unreadable or invalid ignore rules skip their subtree. Nonregular files are skipped.
 No source bodies or environment values are exported. The graph still contains
 repository structure, symbol names, endpoint paths and environment **key names**;
 review those before sharing a seed.
@@ -106,6 +109,8 @@ warnings. Dynamic URLs, templated routes, router mounting, TypeScript aliases,
 Python custom import paths, reflection and runtime dispatch can leave gaps. Absolute
 HTTP destinations are not inferred to be local providers. Missing paths never
 establish that a change is safe.
+Axios `baseURL` and unknown request configurations remain unresolved and produce
+coverage warnings rather than guessed local dependencies.
 
 Git analysis scans at most 200 non-merge commits by default (`--max-commits` to change
 the bound). Commits touching more than 50 files are excluded from the numerator and
@@ -114,6 +119,9 @@ and `shared / commits_touching_A >= 0.5`. It includes Jaccard similarity and a s
 commit SHA. Pairs connected by any undirected static dependency path are excluded.
 These associations appear as **historical warnings**, and do not expand the impact
 graph. Use `--no-history` to skip this pass.
+History metadata reports the scanned window, large-commit exclusions and shallow
+repository coverage. Confidence describes that available window. Re-running history
+analysis replaces its previous associations.
 
 ## Graph contract
 
@@ -130,6 +138,9 @@ The portable seed has `schema_version`, `metadata`, `nodes`, `edges` and `warnin
 Every edge refers to stable source/target ids and carries its own evidence. Source
 paths are repository-relative. The store also includes snapshot metadata; consumers
 should filter on `:Entity` when querying the code graph.
+Node/edge properties support finite scalar values and homogeneous scalar lists.
+Null, nested and out-of-range properties are rejected before persistence so native
+storage and JSON export agree. Metadata supports finite JSON values.
 
 ```cypher
 MATCH (consumer:File)-[r:DEPENDS_ON]->(provider:File)
@@ -155,7 +166,9 @@ uv run ruff format --check src tests
 Tests exercise extractors, secret-value omission, import/HTTP/config linking,
 determinism, Git histories, real native Relate persistence and impact queries, and
 CLI workflows. No network or hosted services are needed after dependency installation.
-CI runs the same checks on Linux.
+CI runs the suite on Linux with Python 3.10, 3.12 and 3.13, plus an installed-wheel
+smoke test outside the source checkout. See [backend validation](docs/BACKEND_VALIDATION.md)
+for the tested behavior and remaining scope.
 
 See [the roadmap](docs/ROADMAP.md) for the next milestones and
 [the original project plan](docs/plan/00_README_OVERVIEW.md) for the research brief.

@@ -10,6 +10,7 @@ import ast
 import os
 import posixpath
 import re
+import stat
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -115,23 +116,41 @@ def _source_files(root: Path, graph: Graph) -> dict[str, str]:
     """Respect nested gitignore files and skip symlinks, binary and oversized files."""
     sources: dict[str, str] = {}
     scoped_rules: dict[Path, list] = {root: []}
-    for current_string, dirs, files in os.walk(root, followlinks=False):
+
+    def walk_error(error: OSError) -> None:
+        try:
+            relative = Path(error.filename).relative_to(root).as_posix()
+        except (TypeError, ValueError):
+            relative = "."
+        graph.warnings.append(f"Could not read directory: {relative}")
+
+    for current_string, dirs, files in os.walk(root, followlinks=False, onerror=walk_error):
         current = Path(current_string)
         rules = list(scoped_rules.pop(current, []))
         ignore = current / ".gitignore"
-        if ignore.is_file() and not ignore.is_symlink():
+        if ignore.exists() or ignore.is_symlink():
             try:
-                if ignore.stat().st_size <= MAX_FILE_BYTES:
-                    content = ignore.read_text(encoding="utf-8")
-                    base = current.relative_to(root).as_posix()
-                    rules.append(
-                        (
-                            "" if base == "." else base,
-                            pathspec.GitIgnoreSpec.from_lines(content.splitlines()),
-                        )
+                if ignore.is_symlink() or not stat.S_ISREG(ignore.stat().st_mode):
+                    raise ValueError("Ignore rules are not a regular file")
+                with ignore.open("rb") as stream:
+                    raw = stream.read(MAX_FILE_BYTES + 1)
+                if len(raw) > MAX_FILE_BYTES:
+                    raise ValueError("Ignore rules exceed the size limit")
+                content = raw.decode("utf-8")
+                base = current.relative_to(root).as_posix()
+                rules.append(
+                    (
+                        "" if base == "." else base,
+                        pathspec.GitIgnoreSpec.from_lines(content.splitlines()),
                     )
-            except (OSError, UnicodeError):
-                graph.warnings.append(f"Could not read ignore rules: {ignore.relative_to(root)}")
+                )
+            except (OSError, UnicodeError, ValueError):
+                graph.warnings.append(
+                    f"Skipped directory with unreadable or invalid ignore rules: "
+                    f"{current.relative_to(root).as_posix()}"
+                )
+                dirs[:] = []
+                continue
         kept = []
         for name in sorted(dirs):
             directory = current / name
@@ -149,10 +168,18 @@ def _source_files(root: Path, graph: Graph) -> dict[str, str]:
             if _ignored(relative, False, rules):
                 continue
             try:
-                if path.stat().st_size > MAX_FILE_BYTES:
+                details = path.stat()
+                if not stat.S_ISREG(details.st_mode):
+                    continue
+                if details.st_size > MAX_FILE_BYTES:
                     graph.warnings.append(f"Skipped oversized file: {relative}")
                     continue
-                content = path.read_text(encoding="utf-8")
+                with path.open("rb") as stream:
+                    raw = stream.read(MAX_FILE_BYTES + 1)
+                if len(raw) > MAX_FILE_BYTES:
+                    graph.warnings.append(f"Skipped oversized file: {relative}")
+                    continue
+                content = raw.decode("utf-8")
                 if "\x00" in content:
                     continue
             except UnicodeError:
@@ -195,7 +222,7 @@ def _yaml_value(node, key: str):
 def _compose_env(graph: Graph, file: str, source: str) -> None:
     try:
         document = yaml.compose(source, Loader=yaml.SafeLoader)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, RecursionError, MemoryError):
         graph.warnings.append(f"Could not parse Compose YAML: {file}")
         return
     services = _yaml_value(document, "services")
@@ -275,9 +302,14 @@ def _python(graph: Graph, file: str, source: str, imports: list, routes: list) -
     except SyntaxError as error:
         graph.warnings.append(f"Python syntax error: {file}:{error.lineno}")
         return
+    except (RecursionError, MemoryError):
+        graph.warnings.append(f"Python parser resource limit: {file}")
+        return
     os_names, environ_names, getenv_names = set(), set(), set()
     http_names, client_names = set(), set()
-    router_prefixes: dict[str, str] = {}
+    router_prefixes: dict[str, str | None] = {}
+    assigned_names: set[str] = set()
+    router_factories = {"APIRouter", "FastAPI", "Flask"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -302,9 +334,14 @@ def _python(graph: Graph, file: str, source: str, imports: list, routes: list) -
                         environ_names.add(alias.asname or alias.name)
                     if alias.name == "getenv":
                         getenv_names.add(alias.asname or alias.name)
+            if node.module in {"fastapi", "flask"}:
+                for alias in node.names:
+                    if alias.name in {"APIRouter", "FastAPI", "Flask"}:
+                        router_factories.add(alias.asname or alias.name)
         elif isinstance(node, (ast.Assign, ast.AnnAssign)):
             value = node.value
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            assigned_names.update(target.id for target in targets if isinstance(target, ast.Name))
             if isinstance(value, ast.Call):
                 function = _dotted(value.func)
                 for target in targets:
@@ -314,11 +351,13 @@ def _python(graph: Graph, file: str, source: str, imports: list, routes: list) -
                             and function.split(".")[0] in http_names
                         ):
                             client_names.add(target.id)
-                        if function.split(".")[-1] in {"APIRouter", "FastAPI", "Flask"}:
-                            prefix = next(
-                                (_literal(k.value) for k in value.keywords if k.arg == "prefix"), ""
+                        if function.split(".")[-1] in router_factories:
+                            prefix_node = next(
+                                (k.value for k in value.keywords if k.arg == "prefix"), None
                             )
-                            router_prefixes[target.id] = prefix or ""
+                            router_prefixes[target.id] = (
+                                _literal(prefix_node) if prefix_node is not None else ""
+                            )
         elif isinstance(node, (ast.With, ast.AsyncWith)):
             for item in node.items:
                 if isinstance(item.context_expr, ast.Call) and isinstance(
@@ -343,27 +382,58 @@ def _python(graph: Graph, file: str, source: str, imports: list, routes: list) -
                     continue
                 receiver = _dotted(decorator.func.value)
                 method = decorator.func.attr.upper()
-                if receiver not in router_prefixes and receiver not in {"app", "router", "api"}:
+                if receiver not in router_prefixes and (
+                    receiver not in {"app", "router", "api"} or receiver in assigned_names
+                ):
                     continue
-                path = _literal(decorator.args[0]) if decorator.args else None
+                path_node = (
+                    decorator.args[0]
+                    if decorator.args
+                    else next(
+                        (k.value for k in decorator.keywords if k.arg in {"path", "rule"}), None
+                    )
+                )
+                path = _literal(path_node)
                 if path is None or not path.startswith("/"):
                     continue
-                path = router_prefixes.get(receiver, "") + path
+                prefix = router_prefixes.get(receiver, "")
+                if prefix is None:
+                    graph.warnings.append(f"Unresolved route prefix: {file}:{decorator.lineno}")
+                    continue
+                path = prefix + path
                 methods = [method] if method in METHODS else []
                 if method in {"ROUTE", "API_ROUTE"}:
                     declared = next(
                         (k.value for k in decorator.keywords if k.arg == "methods"), None
                     )
-                    if isinstance(declared, (ast.List, ast.Tuple)):
+                    if isinstance(declared, (ast.List, ast.Tuple, ast.Set)):
                         methods = [(_literal(item) or "").upper() for item in declared.elts]
-                    elif method == "ROUTE":
+                        if not all(verb in METHODS for verb in methods):
+                            graph.warnings.append(
+                                f"Unresolved route methods: {file}:{decorator.lineno}"
+                            )
+                            methods = []
+                    elif declared is None or (
+                        isinstance(declared, ast.Constant) and declared.value is None
+                    ):
                         methods = ["GET"]
+                    else:
+                        graph.warnings.append(
+                            f"Unresolved route methods: {file}:{decorator.lineno}"
+                        )
                 for verb in methods:
                     if verb in METHODS:
                         routes.append(_Route(file, verb, path, decorator.lineno, True))
-        if isinstance(node, ast.Subscript) and _dotted(node.value) in env_objects:
+        if (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.ctx, ast.Load)
+            and _dotted(node.value) in env_objects
+        ):
             key = _literal(node.slice)
             if key:
+                _add_env(graph, file, key, node.lineno)
+        if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Subscript):
+            if _dotted(node.target.value) in env_objects and (key := _literal(node.target.slice)):
                 _add_env(graph, file, key, node.lineno)
         if not isinstance(node, ast.Call):
             continue
@@ -377,10 +447,12 @@ def _python(graph: Graph, file: str, source: str, imports: list, routes: list) -
         if receiver not in http_names | client_names:
             continue
         method = node.func.attr.upper()
-        url = _literal(node.args[0]) if node.args else None
-        if method == "REQUEST" and len(node.args) >= 2:
-            method = (_literal(node.args[0]) or "").upper()
-            url = _literal(node.args[1])
+        keyword_url = next((k.value for k in node.keywords if k.arg == "url"), None)
+        url = _literal(node.args[0] if node.args else keyword_url)
+        if method == "REQUEST":
+            keyword_method = next((k.value for k in node.keywords if k.arg == "method"), None)
+            method = (_literal(node.args[0] if node.args else keyword_method) or "").upper()
+            url = _literal(node.args[1] if len(node.args) >= 2 else keyword_url)
         path = _http_path(url)
         if method in METHODS and path:
             routes.append(_Route(file, method, path, node.lineno, False, _http_origin(url)))
@@ -405,19 +477,65 @@ def _ts_string(node, content: bytes) -> str | None:
         return None
 
 
-def _ts_property(node, key: str, content: bytes):
-    if node is not None and node.type == "object":
-        for child in node.named_children:
-            if child.type != "pair":
-                continue
+def _ts_option(node, key: str, content: bytes):
+    """Return (value, known), respecting last-write order and unknown spreads."""
+    if node is None:
+        return None, True
+    if node.type != "object":
+        return None, False
+    result, known = None, True
+    for child in node.named_children:
+        if child.type == "pair":
             name = child.child_by_field_name("key")
-            if (_ts_string(name, content) or _ts_text(name, content)) == key:
-                return child.child_by_field_name("value")
-    return None
+            if name.type == "computed_property_name":
+                parts = name.named_children
+                property_name = _ts_string(parts[0], content) if len(parts) == 1 else None
+            elif name.type in {"property_identifier", "identifier"}:
+                property_name = _ts_text(name, content)
+            else:
+                property_name = _ts_string(name, content)
+            if property_name is None:
+                result, known = None, False
+            elif property_name == key:
+                result, known = child.child_by_field_name("value"), True
+        elif child.type == "shorthand_property_identifier":
+            if _ts_text(child, content) == key:
+                result, known = None, False
+        elif child.type != "comment":
+            # Spreads and computed members may overwrite this option. An explicit
+            # literal pair later in the object can establish it again.
+            result, known = None, False
+    return result, known
+
+
+def _ts_env_read(node, content: bytes) -> bool:
+    target = node
+    parent = target.parent
+    while parent is not None and parent.type == "parenthesized_expression":
+        target, parent = parent, parent.parent
+    if parent is not None:
+        if parent.type in {"assignment_expression", "for_in_statement"}:
+            left = parent.child_by_field_name("left")
+            if left is not None and left.id == target.id:
+                return False
+        if (
+            parent.type == "unary_expression"
+            and parent.children
+            and parent.children[0].type == "delete"
+        ):
+            return False
+    return True
 
 
 def _typescript(graph: Graph, file: str, source: str, imports: list, routes: list) -> None:
-    language = "tsx" if Path(file).suffix in {".tsx", ".jsx"} else "typescript"
+    suffix = Path(file).suffix.lower()
+    language = (
+        "tsx"
+        if suffix == ".tsx"
+        else "typescript"
+        if suffix in {".ts", ".mts", ".cts"}
+        else "javascript"
+    )
     content = source.encode("utf-8")
     tree = get_parser(language).parse(content)
     if tree.root_node.has_error:
@@ -428,7 +546,7 @@ def _typescript(graph: Graph, file: str, source: str, imports: list, routes: lis
         node = stack.pop()
         nodes.append(node)
         stack.extend(reversed(node.named_children))
-    axios_names = {"axios"}
+    axios_names = set()
     for node in nodes:
         if node.type == "import_statement":
             module = _ts_string(node.child_by_field_name("source"), content)
@@ -444,6 +562,20 @@ def _typescript(graph: Graph, file: str, source: str, imports: list, routes: lis
                                 for name in alias.named_children:
                                     if name.type == "identifier":
                                         axios_names.add(_ts_text(name, content))
+        elif node.type == "variable_declarator":
+            value = node.child_by_field_name("value")
+            name = node.child_by_field_name("name")
+            if value is not None and value.type == "call_expression" and name is not None:
+                function = value.child_by_field_name("function")
+                arguments = value.child_by_field_name("arguments")
+                args = arguments.named_children if arguments else []
+                if (
+                    _ts_text(function, content) == "require"
+                    and args
+                    and _ts_string(args[0], content) == "axios"
+                    and name.type == "identifier"
+                ):
+                    axios_names.add(_ts_text(name, content))
     for node in nodes:
         line, end = node.start_point.row + 1, node.end_point.row + 1
         if node.type in {
@@ -476,7 +608,7 @@ def _typescript(graph: Graph, file: str, source: str, imports: list, routes: lis
                     key = _ts_text(node.child_by_field_name("property"), content)
                 else:
                     key = _ts_string(node.child_by_field_name("index"), content)
-                if key:
+                if key and _ts_env_read(node, content):
                     _add_env(graph, file, key, line)
         if node.type != "call_expression":
             continue
@@ -488,34 +620,49 @@ def _typescript(graph: Graph, file: str, source: str, imports: list, routes: lis
             module = _ts_string(args[0], content)
             if module:
                 imports.append(_Import(file, module, line))
-        method, url = None, None
+        method, url, config = None, None, None
         if function_name == "fetch" and args:
             url, method = _ts_string(args[0], content), "GET"
-            if len(args) > 1:
-                if args[1].type != "object":
-                    method = ""
-                declared = _ts_property(args[1], "method", content)
-                if declared:
-                    method = (_ts_string(declared, content) or "").upper()
+            config = args[1] if len(args) > 1 else None
+            declared, known = _ts_option(config, "method", content)
+            method = (
+                (_ts_string(declared, content) or "") if declared else "GET" if known else ""
+            ).upper()
         elif function_name in axios_names and args:
             url = _ts_string(args[0], content)
-            config = args[1] if url and len(args) > 1 else args[0]
+            config = (args[1] if len(args) > 1 else None) if url else args[0]
             if not url:
-                url = _ts_string(_ts_property(config, "url", content), content)
-            declared = _ts_property(config, "method", content)
-            method = ((_ts_string(declared, content) or "") if declared else "GET").upper()
-            if config.type != "object" and config is not args[0]:
-                method = ""
+                declared_url, known = _ts_option(config, "url", content)
+                url = _ts_string(declared_url, content) if known else None
+            declared, known = _ts_option(config, "method", content)
+            method = (
+                (_ts_string(declared, content) or "") if declared else "GET" if known else ""
+            ).upper()
         elif function is not None and function.type == "member_expression":
             receiver = _ts_text(function.child_by_field_name("object"), content)
             verb = _ts_text(function.child_by_field_name("property"), content).upper()
             if receiver in axios_names and args:
                 if verb in METHODS:
                     method, url = verb, _ts_string(args[0], content)
+                    config_index = 2 if verb in {"POST", "PUT", "PATCH"} else 1
+                    config = args[config_index] if len(args) > config_index else None
                 elif verb == "REQUEST":
-                    url = _ts_string(_ts_property(args[0], "url", content), content)
-                    declared = _ts_property(args[0], "method", content)
-                    method = ((_ts_string(declared, content) or "") if declared else "GET").upper()
+                    config = args[0]
+                    declared_url, known = _ts_option(config, "url", content)
+                    url = _ts_string(declared_url, content) if known else None
+                    declared, known = _ts_option(config, "method", content)
+                    method = (
+                        (_ts_string(declared, content) or "")
+                        if declared
+                        else "GET"
+                        if known
+                        else ""
+                    ).upper()
+        if function_name != "fetch" and method in METHODS and url:
+            base_url, known = _ts_option(config, "baseURL", content)
+            if base_url is not None or not known:
+                graph.warnings.append(f"Unresolved axios baseURL/options: {file}:{line}")
+                continue
         path = _http_path(url)
         if method in METHODS and path:
             routes.append(_Route(file, method, path, line, False, _http_origin(url)))

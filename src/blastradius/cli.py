@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from collections import Counter
@@ -14,6 +15,7 @@ import relate
 from . import __version__
 from .history import add_cochange_edges
 from .indexer import index_repository
+from .paths import validate_seed_destination
 from .queries import ImpactAnalyzer
 from .store import export_seed, read_graph, write_graph
 
@@ -72,8 +74,8 @@ def _index(args) -> dict:
         raise ValueError(f"Repository directory does not exist: {root}")
     if not 1 <= args.max_commits <= 10000:
         raise ValueError("max-commits must be between 1 and 10000")
-    if args.seed and args.seed.resolve() == args.db.resolve():
-        raise ValueError("The JSON seed and native database must use different paths")
+    if args.seed:
+        validate_seed_destination(args.seed, args.db)
     graph = index_repository(root)
     graph.metadata.update({"repository": root.name, "blastradius_version": __version__})
     identity = _git_identity(root)
@@ -96,7 +98,15 @@ def _index(args) -> dict:
 
 
 def _git(repo: Path, *arguments: str) -> bytes:
-    process = subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, check=False)
+    try:
+        process = subprocess.run(
+            ["git", "-C", str(repo), *arguments],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("Git command timed out after 30 seconds") from error
     if process.returncode:
         raise ValueError("Git command failed: " + process.stderr.decode(errors="replace").strip())
     return process.stdout
@@ -105,7 +115,9 @@ def _git(repo: Path, *arguments: str) -> bytes:
 def _git_identity(repository: Path) -> dict | None:
     """Identify history and indexed scope without storing paths or private remote URLs."""
     try:
-        top = Path(_git(repository, "rev-parse", "--show-toplevel").decode().strip()).resolve()
+        top = Path(
+            os.fsdecode(_git(repository, "rev-parse", "--show-toplevel")).removesuffix("\n")
+        ).resolve()
         relative = repository.relative_to(top).as_posix()
         return {
             "root_commits": sorted(
@@ -123,19 +135,27 @@ def _audit(args) -> dict:
     if not 1 <= args.hops <= 8:
         raise ValueError("hops must be between 1 and 8")
     root = args.repository.resolve()
-    top = Path(_git(root, "rev-parse", "--show-toplevel").decode().strip()).resolve()
+    top = Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel")).removesuffix("\n")).resolve()
     if top != root:
         raise ValueError("Audit repository must be the Git repository root")
     base = _git(root, "rev-parse", "--verify", "--end-of-options", f"{args.base}^{{commit}}")
     staged_names = _git(
-        root, "diff", "--cached", "--no-renames", "--name-only", "-z", base.decode().strip(), "--"
+        root,
+        "diff",
+        "--cached",
+        "--no-renames",
+        "--no-ext-diff",
+        "--name-only",
+        "-z",
+        base.decode().strip(),
+        "--",
     )
-    working_names = _git(root, "diff", "--no-renames", "--name-only", "-z", "--")
+    working_names = _git(root, "diff", "--no-renames", "--no-ext-diff", "--name-only", "-z", "--")
     # Inspect each state independently: staged and working-tree edits may cancel
     # in a base-to-working-tree diff even though the next commit changes a file.
     changed = sorted(
         {
-            name.decode("utf-8", errors="replace")
+            os.fsdecode(name)
             for name in staged_names.split(b"\0") + working_names.split(b"\0")
             if name
         }
@@ -249,8 +269,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(match["id"])
                 return 0
         else:
-            if args.destination.resolve() == args.db.resolve():
-                raise ValueError("Export destination must differ from the native database")
+            validate_seed_destination(args.destination, args.db)
             export_seed(read_graph(args.db), args.destination)
             print(f"Exported {args.destination}")
             return 0

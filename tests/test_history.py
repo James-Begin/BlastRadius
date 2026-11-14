@@ -141,7 +141,83 @@ def test_non_git_repository_reports_missing_history(tmp_path: Path) -> None:
     assert graph.warnings == ["Git co-change history unavailable (CalledProcessError)"]
 
 
-@pytest.mark.parametrize("kwargs", [{"max_commits": 0}, {"min_shared": 0}, {"min_confidence": 1.1}])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"max_commits": 0},
+        {"max_commits": 1.5},
+        {"max_commits": True},
+        {"min_shared": 0},
+        {"min_shared": 1.5},
+        {"min_confidence": 1.1},
+        {"min_confidence": float("nan")},
+        {"min_confidence": "0.5"},
+        {"min_confidence": True},
+    ],
+)
 def test_invalid_limits_are_rejected(repo: Path, kwargs: dict) -> None:
     with pytest.raises(ValueError):
         add_cochange_edges(Graph(), repo, **kwargs)
+
+
+def test_reanalysis_replaces_previous_window_and_associations(repo: Path) -> None:
+    for _ in range(3):
+        commit(repo, "a.py", "b.py")
+    commit(repo, "a.py")
+    graph = graph_for("a.py", "b.py")
+    graph.warnings.append("An unrelated parser warning")
+    add_cochange_edges(graph, repo)
+    assert len(graph.edges) == 2
+
+    add_cochange_edges(graph, repo, max_commits=1)
+
+    assert graph.edges == []
+    assert graph.metadata["history"]["commits_scanned"] == 1
+    assert graph.metadata["history"]["truncated"] is True
+    assert "An unrelated parser warning" in graph.warnings
+    assert sum("history window" in warning for warning in graph.warnings) == 1
+    add_cochange_edges(graph, repo, max_commits=1)
+    assert sum("history window" in warning for warning in graph.warnings) == 1
+
+
+def test_reanalysis_clears_stale_associations_when_git_is_unavailable(
+    repo: Path, tmp_path_factory
+) -> None:
+    for _ in range(3):
+        commit(repo, "a.py", "b.py")
+    graph = graph_for("a.py", "b.py")
+    add_cochange_edges(graph, repo)
+    assert len(graph.edges) == 2
+    add_cochange_edges(graph, tmp_path_factory.mktemp("not-git"))
+    assert graph.edges == []
+    assert "history" not in graph.metadata
+    assert graph.warnings == ["Git co-change history unavailable (CalledProcessError)"]
+
+
+def test_history_reports_shallow_coverage(repo: Path, tmp_path_factory) -> None:
+    for _ in range(3):
+        commit(repo, "a.py", "b.py")
+    clone = tmp_path_factory.mktemp("shallow") / "repo"
+    subprocess.run(
+        ["git", "clone", "--depth", "1", repo.as_uri(), str(clone)],
+        check=True,
+        capture_output=True,
+    )
+    graph = graph_for("a.py", "b.py")
+    add_cochange_edges(graph, clone, min_shared=1)
+    assert graph.metadata["history"]["shallow"] is True
+    assert any("shallow repository history" in warning for warning in graph.warnings)
+
+
+def test_history_reports_eligible_and_large_commit_counts(repo: Path) -> None:
+    commit(repo, "a.py", "b.py")
+    commit(repo, "unindexed.txt")
+    commit(repo, "a.py", *[f"bulk/{i}.py" for i in range(50)])
+    graph = graph_for("a.py", "b.py")
+    add_cochange_edges(graph, repo, min_shared=1)
+    metadata = graph.metadata["history"]
+    assert metadata["commits_scanned"] == 3
+    assert metadata["commits_analyzed"] == 2
+    assert metadata["commits_with_indexed_files"] == 1
+    assert metadata["large_commits_skipped"] == 1
+    assert metadata["truncated"] is False

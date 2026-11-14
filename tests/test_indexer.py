@@ -1,5 +1,8 @@
 import json
+import os
 from pathlib import Path
+
+import pytest
 
 from blastradius.indexer import MAX_FILE_BYTES, index_repository
 
@@ -252,3 +255,161 @@ def test_syntax_errors_are_actionable_and_output_is_deterministic(tmp_path):
     assert first == second
     assert first["warnings"] == ["Python syntax error: bad.py:1"]
     assert any(node["id"] == "Symbol:good.py:run:1" for node in first["nodes"])
+
+
+def test_environment_assignments_and_deletes_are_not_reads(tmp_path):
+    write(
+        tmp_path,
+        "main.py",
+        "import os\nos.environ['WRITE_ONLY'] = 'private'\n"
+        "del os.environ['DELETE_ONLY']\nvalue = os.environ['READ']\n"
+        "os.environ['BOTH'] += 'suffix'\n",
+    )
+    write(
+        tmp_path,
+        "web.js",
+        "process.env.WRITE_ONLY = 'private';\n"
+        "delete\nprocess.env.DELETE_ONLY;\nconst value = process.env.READ;\n"
+        "process.env.BOTH += 'suffix';\n",
+    )
+    graph = index_repository(tmp_path)
+    assert {node.properties["name"] for node in graph.nodes.values() if node.label == "EnvVar"} == {
+        "READ",
+        "BOTH",
+    }
+    assert len([edge for edge in graph.edges if edge.type == "READS_ENV"]) == 4
+
+
+def test_keyword_route_and_requests_arguments_link_supported_calls(tmp_path):
+    write(
+        tmp_path,
+        "server.py",
+        "from fastapi import FastAPI as API\nserver = API()\n"
+        "@server.post(path='/items')\ndef items():\n    return []\n"
+        "@server.api_route('/status')\ndef status():\n    return {}\n",
+    )
+    write(
+        tmp_path,
+        "client.py",
+        "import requests\nimport httpx\n"
+        "requests.request(method='POST', url='/items')\nhttpx.get(url='/status')\n",
+    )
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == {("File:client.py", "File:server.py")}
+    assert "Endpoint:POST /items" in graph.nodes
+    assert "Endpoint:GET /status" in graph.nodes
+
+
+def test_unknown_route_prefixes_methods_and_nonrouters_are_not_guessed(tmp_path):
+    write(
+        tmp_path,
+        "prefix.py",
+        "from fastapi import APIRouter\nrouter = APIRouter(prefix=prefix)\n"
+        "@router.get('/items')\ndef items():\n    return []\n",
+    )
+    write(
+        tmp_path,
+        "methods.py",
+        "from flask import Flask\napp = Flask(__name__)\n"
+        "@app.route(rule='/items', methods=dynamic_methods)\ndef items():\n    return []\n",
+    )
+    write(tmp_path, "cache.py", "app = Cache()\n@app.get('/items')\ndef items():\n    return []\n")
+    write(tmp_path, "client.js", "fetch('/items');")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == set()
+    assert not [edge for edge in graph.edges if edge.type == "EXPOSES_ROUTE"]
+    assert any("Unresolved route prefix:" in warning for warning in graph.warnings)
+    assert any("Unresolved route methods:" in warning for warning in graph.warnings)
+
+
+def test_fetch_object_options_follow_last_write_and_unknown_spread_semantics(tmp_path):
+    write(tmp_path, "get.py", "@app.get('/items')\ndef items():\n    return []\n")
+    write(tmp_path, "post.py", "@app.post('/items')\ndef items():\n    return []\n")
+    write(tmp_path, "duplicate.js", "fetch('/items', {method:'GET', method:'POST'});")
+    write(tmp_path, "known.js", "fetch('/items', {...options, method:'POST'});")
+    write(tmp_path, "unknown.js", "fetch('/items', {method:'POST', ...options});")
+    write(tmp_path, "shorthand.js", "fetch('/items', {method});")
+    write(tmp_path, "computed.js", "fetch('/items', {method:'GET', [dynamic]:1});")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == {
+        ("File:duplicate.js", "File:post.py"),
+        ("File:known.js", "File:post.py"),
+    }
+
+
+def test_javascript_jsx_uses_javascript_grammar_without_false_syntax_warning(tmp_path):
+    write(tmp_path, "server.py", "@app.get('/items')\ndef items():\n    return []\n")
+    write(
+        tmp_path,
+        "view.js",
+        "export function View() { return <button "
+        "onClick={() => fetch('/items')}>{process.env.PUBLIC_NAME}</button>; }\n",
+    )
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == {("File:view.js", "File:server.py")}
+    assert "EnvVar:PUBLIC_NAME" in graph.nodes
+    assert not any("syntax" in warning.lower() for warning in graph.warnings)
+
+
+def test_axios_bindings_and_unknown_base_urls_do_not_false_link(tmp_path):
+    write(tmp_path, "server.py", "@app.get('/items')\ndef items():\n    return []\n")
+    write(tmp_path, "bound.js", "import axios from 'axios';\naxios.get('/items');")
+    write(tmp_path, "commonjs.js", "const http = require('axios');\nhttp.get('/items');")
+    write(tmp_path, "custom.js", "const axios = new Cache();\naxios.get('/items');")
+    write(
+        tmp_path,
+        "external.js",
+        "import axios from 'axios';\naxios.get('/items', {baseURL:'https://external.test'});\n",
+    )
+    write(
+        tmp_path, "dynamic.js", "import axios from 'axios';\naxios({url:'/items', ...options});\n"
+    )
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == {
+        ("File:bound.js", "File:server.py"),
+        ("File:commonjs.js", "File:server.py"),
+    }
+    assert any(
+        "Unresolved axios baseURL/options: external.js:" in warning for warning in graph.warnings
+    )
+
+
+def test_invalid_ignore_rules_skip_subtree_without_exporting_its_keys(tmp_path):
+    write(tmp_path, "main.py", "VALUE = 1\n")
+    write(tmp_path, "private/.gitignore", "\\\n")
+    write(tmp_path, "private/example.env", "PRIVATE_KEY=private-value\n")
+    graph = index_repository(tmp_path)
+    assert "File:main.py" in graph.nodes
+    assert "File:private/example.env" not in graph.nodes
+    assert "PRIVATE_KEY" not in json.dumps(graph.to_dict())
+    assert graph.warnings == [
+        "Skipped directory with unreadable or invalid ignore rules: private",
+    ]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Named pipes are unavailable")
+def test_nonregular_files_are_skipped_without_opening(tmp_path, monkeypatch):
+    pipe = tmp_path / "named-pipe"
+    os.mkfifo(pipe)
+    original_open = Path.open
+
+    def guarded_open(path, *args, **kwargs):
+        assert path != pipe, "Indexer attempted to open a named pipe"
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+    write(tmp_path, "main.py", "VALUE = 1\n")
+    graph = index_repository(tmp_path)
+    assert set(graph.nodes) == {"File:main.py"}
+
+
+def test_parser_resource_limits_warn_without_stopping_other_files(tmp_path):
+    write(tmp_path, "unary.py", "value=" + "-" * 10000 + "1\n")
+    write(tmp_path, "compose.yaml", "services: " + "[" * 1200 + "]" * 1200 + "\n")
+    write(tmp_path, "good.py", "def good():\n    return 1\n")
+    graph = index_repository(tmp_path)
+    assert "Symbol:good.py:good:1" in graph.nodes
+    assert "Could not parse Compose YAML: compose.yaml" in graph.warnings
+    # Different supported Python versions can reject deep unary syntax at either
+    # the syntax or resource limit before producing an AST.
+    assert any("unary.py" in warning for warning in graph.warnings)
