@@ -1,0 +1,51 @@
+name: Core checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --python ${{ matrix.python }}
+      - run: uv run --python ${{ matrix.python }} ruff check src tests
+      - run: uv run --python ${{ matrix.python }} ruff format --check src tests
+      - run: uv run --python ${{ matrix.python }} pytest -q
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv build --out-dir .blastradius/dist
+      - run: uv venv .blastradius/package-smoke --python 3.12
+      - run: uv pip install --python .blastradius/package-smoke/bin/python .blastradius/dist/*.whl
+      - name: Exercise the installed wheel outside the checkout
+        shell: bash
+        run: |
+          package_repo="$PWD"
+          package_bin="$PWD/.blastradius/package-smoke/bin/blast-radius"
+          package_work=$(mktemp -d)
+          cd "$package_work"
+          "$package_bin" --version
+          "$package_bin" index "$package_repo/examples/checkout" --no-history \
+            --db project.rl --seed project.seed.json
+          "$package_bin" impact api/pricing.py --db project.rl --hops 3
+          "$package_bin" impact CHECKOUT_ENABLED --db project.rl
+          "$package_bin" search checkout --db project.rl
+          "$package_bin" export export.seed.json --db project.rl
+          cmp project.seed.json export.seed.json

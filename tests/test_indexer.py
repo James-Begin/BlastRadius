@@ -1,0 +1,415 @@
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from blastradius.indexer import MAX_FILE_BYTES, index_repository
+
+
+def write(root: Path, relative: str, content: str) -> None:
+    target = root / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+
+
+def dependencies(graph, kind: str):
+    return {
+        (edge.source, edge.target)
+        for edge in graph.edges
+        if edge.type == "DEPENDS_ON" and edge.properties["kind"] == kind
+    }
+
+
+def test_python_and_typescript_imports_resolve_locally(tmp_path):
+    write(tmp_path, "backend/__init__.py", "")
+    write(tmp_path, "backend/main.py", "from .helpers import run\nimport requests\n")
+    write(tmp_path, "backend/helpers.py", "def run():\n    return 1\n")
+    write(tmp_path, "frontend/api.ts", "export const call = () => 1;")
+    write(tmp_path, "frontend/index.tsx", "import {call} from './api.js';\ncall();")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "import") == {
+        ("File:backend/main.py", "File:backend/__init__.py"),
+        ("File:backend/main.py", "File:backend/helpers.py"),
+        ("File:frontend/index.tsx", "File:frontend/api.ts"),
+    }
+    assert graph.nodes["Symbol:backend/helpers.py:run:1"].properties["kind"] == "function"
+    assert graph.nodes["Symbol:frontend/api.ts:call:1"].properties["kind"] == "function"
+
+
+def test_from_import_suppresses_ambiguous_base_modules(tmp_path):
+    write(tmp_path, "pkg.py", "VALUE = 1\n")
+    write(tmp_path, "src/pkg.py", "VALUE = 2\n")
+    write(tmp_path, "src/main.py", "from pkg import VALUE\n")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "import") == set()
+    assert graph.warnings == ["Ambiguous local import: src/main.py:1 (pkg)"]
+
+
+def test_from_import_keeps_base_package_and_distinct_named_children(tmp_path):
+    write(tmp_path, "pkg/__init__.py", "VALUE = 1\n")
+    write(tmp_path, "pkg/helper.py", "def help():\n    return 1\n")
+    write(tmp_path, "pkg/other.py", "OTHER = 2\n")
+    write(tmp_path, "main.py", "from pkg import helper, VALUE, other\n")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "import") == {
+        ("File:main.py", "File:pkg/__init__.py"),
+        ("File:main.py", "File:pkg/helper.py"),
+        ("File:main.py", "File:pkg/other.py"),
+    }
+    assert not graph.warnings
+
+
+def test_python_import_retains_initializer_chain(tmp_path):
+    write(tmp_path, "src/pkg/__init__.py", "")
+    write(tmp_path, "src/pkg/nested/__init__.py", "")
+    write(tmp_path, "src/pkg/nested/helper.py", "VALUE = 1\n")
+    write(tmp_path, "src/main.py", "import pkg.nested.helper\n")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "import") == {
+        ("File:src/main.py", "File:src/pkg/__init__.py"),
+        ("File:src/main.py", "File:src/pkg/nested/__init__.py"),
+        ("File:src/main.py", "File:src/pkg/nested/helper.py"),
+    }
+
+
+def test_tests_outside_src_resolve_conventional_source_root(tmp_path):
+    write(tmp_path, "src/pkg/__init__.py", "")
+    write(tmp_path, "src/pkg/core.py", "VALUE = 1\n")
+    write(tmp_path, "tests/test_feature.py", "from pkg.core import VALUE\n")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "import") == {
+        ("File:tests/test_feature.py", "File:src/pkg/__init__.py"),
+        ("File:tests/test_feature.py", "File:src/pkg/core.py"),
+    }
+
+
+def test_env_keys_cross_configuration_boundary_without_values(tmp_path):
+    secret = "secret-never-export-this-123"
+    write(
+        tmp_path,
+        "backend/main.py",
+        "import os\nvalue = os.getenv('SHARED_KEY', 'private-default')\n",
+    )
+    write(tmp_path, "frontend/index.ts", "const value = import.meta.env.SHARED_KEY;\n")
+    write(tmp_path, "frontend/other.js", "const key = process.env['SHARED_KEY'];\n")
+    write(tmp_path, "example.env", f"export SHARED_KEY={secret}\n")
+    write(
+        tmp_path,
+        "compose.yaml",
+        f"services:\n  app:\n    environment:\n      SHARED_KEY: {secret}\n",
+    )
+    graph = index_repository(tmp_path)
+    assert "EnvVar:SHARED_KEY" in graph.nodes
+    assert dependencies(graph, "env") == {
+        (f"File:{reader}", f"File:{provider}")
+        for reader in ("backend/main.py", "frontend/index.ts", "frontend/other.js")
+        for provider in ("example.env", "compose.yaml")
+    }
+    serialized = json.dumps(graph.to_dict())
+    assert secret not in serialized
+    assert "private-default" not in serialized
+
+
+def test_env_aliases_and_compose_list_declarations(tmp_path):
+    write(
+        tmp_path,
+        "main.py",
+        "from os import getenv as env, environ as values\n"
+        "a = env('ONE')\nb = values.get('TWO')\nc = values['THREE']\n",
+    )
+    write(
+        tmp_path,
+        "compose.yml",
+        "services:\n  app:\n    environment:\n"
+        "      - ONE=secret\n      - TWO\n      - THREE=${PRIVATE_VALUE}\n",
+    )
+    graph = index_repository(tmp_path)
+    assert {node.properties["name"] for node in graph.nodes.values() if node.label == "EnvVar"} == {
+        "ONE",
+        "TWO",
+        "THREE",
+    }
+    assert dependencies(graph, "env") == {("File:main.py", "File:compose.yml")}
+    assert "PRIVATE_VALUE" not in json.dumps(graph.to_dict())
+
+
+def test_cross_stack_http_links_only_matching_method_and_static_path(tmp_path):
+    write(
+        tmp_path,
+        "backend/main.py",
+        "from fastapi import FastAPI\napp = FastAPI()\n"
+        "@app.post('/chat')\ndef chat():\n    return {}\n"
+        "@app.get('/items')\ndef items():\n    return []\n",
+    )
+    write(
+        tmp_path,
+        "frontend/api.ts",
+        "import http from 'axios';\n"
+        "export function send() { return fetch('/chat?debug=yes', { method: 'POST' }); }\n"
+        "const load = () => http.get('/items');\n"
+        "// fetch('/ignored')\nconst text = \"fetch('/also-ignored')\";\n",
+    )
+    write(tmp_path, "frontend/wrong.ts", "fetch('/chat');\nfetch(`/items/${item}`);\n")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == {("File:frontend/api.ts", "File:backend/main.py")}
+    assert "Endpoint:POST /chat" in graph.nodes
+    assert "Endpoint:GET /items" in graph.nodes
+    assert "Endpoint:GET /ignored" not in graph.nodes
+    assert "Endpoint:GET /also-ignored" not in graph.nodes
+    assert not any(
+        edge.source == "File:frontend/wrong.ts" and edge.type == "DEPENDS_ON"
+        for edge in graph.edges
+    )
+
+
+def test_ambiguous_http_providers_are_reported_without_inferred_dependency(tmp_path):
+    for service in ("one", "two"):
+        write(tmp_path, f"{service}/main.py", "@app.get('/health')\ndef health():\n    return {}\n")
+    write(tmp_path, "web/api.js", "fetch('/health');")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == set()
+    assert any("Ambiguous HTTP provider: GET /health" in warning for warning in graph.warnings)
+    assert graph.nodes["Endpoint:GET /health"].properties["ambiguous"] is True
+    assert len([edge for edge in graph.edges if edge.type == "EXPOSES_ROUTE"]) == 2
+
+
+def test_python_http_client_and_router_prefix(tmp_path):
+    write(
+        tmp_path,
+        "server.py",
+        "from fastapi import APIRouter\n"
+        "router = APIRouter(prefix='/api')\n@router.get('/items')\n"
+        "def items():\n    return []\n",
+    )
+    write(
+        tmp_path,
+        "client.py",
+        "import httpx as http\n"
+        "async def run():\n    async with http.AsyncClient() as client:\n"
+        "        return await client.get('/api/items')\n",
+    )
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == {("File:client.py", "File:server.py")}
+
+
+def test_ignores_nested_rules_symlinks_binary_and_oversized_files(tmp_path):
+    write(tmp_path, ".gitignore", "ignored/\n.env\n*.secret\n")
+    write(tmp_path, ".env", "PRIVATE_KEY=not-for-indexing")
+    write(tmp_path, ".env.example", "PUBLIC_KEY=example")
+    write(tmp_path, "ignored/main.py", "import os\nos.getenv('IGNORED')")
+    write(tmp_path, "node_modules/dependency/index.js", "process.env.NODE_MODULE_KEY")
+    write(tmp_path, ".blastradius/graph.seed.json", '{"generated": true}')
+    write(tmp_path, "app/.gitignore", "*.py\n!allowed.py\n")
+    write(tmp_path, "app/hidden.py", "import os\nos.getenv('HIDDEN')")
+    write(tmp_path, "app/allowed.py", "import os\nos.getenv('PUBLIC_KEY')")
+    write(tmp_path, "data.bin", "\x00not text")
+    write(tmp_path, "huge.py", "x" * (MAX_FILE_BYTES + 1))
+    (tmp_path / "linked.py").symlink_to(tmp_path / "app/allowed.py")
+    (tmp_path / "linked_dir").symlink_to(tmp_path / "app", target_is_directory=True)
+    graph = index_repository(tmp_path)
+    paths = {node.properties["path"] for node in graph.nodes.values() if node.label == "File"}
+    assert paths == {".gitignore", ".env.example", "app/.gitignore", "app/allowed.py"}
+    assert "EnvVar:PUBLIC_KEY" in graph.nodes
+    assert "EnvVar:PRIVATE_KEY" not in graph.nodes
+    assert "Skipped oversized file: huge.py" in graph.warnings
+
+
+def test_external_http_origins_are_separate_without_leaking_credentials(tmp_path):
+    write(tmp_path, "server.py", "@app.get('/items')\ndef items():\n    return []\n")
+    write(
+        tmp_path,
+        "client.ts",
+        "fetch('https://user:private-password@thirdparty.test/items?token=secret');",
+    )
+    write(tmp_path, "client.py", "import requests\nrequests.get('https://other.test/items')\n")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == set()
+    assert "Endpoint:GET https://thirdparty.test/items" in graph.nodes
+    assert "Endpoint:GET https://other.test/items" in graph.nodes
+    serialized = json.dumps(graph.to_dict())
+    assert "private-password" not in serialized
+    assert "token=secret" not in serialized
+    assert len([warning for warning in graph.warnings if "Unresolved HTTP origin:" in warning]) == 2
+
+
+def test_dynamic_http_options_and_non_http_clients_are_not_guessed(tmp_path):
+    write(tmp_path, "server.py", "@app.get('/items')\ndef items():\n    return []\n")
+    write(
+        tmp_path,
+        "client.ts",
+        "fetch('/items', dynamicOptions);\n"
+        "axios({url: '/items', method: dynamicMethod});\n"
+        "axios.request({url: '/items', method: dynamicMethod});\n",
+    )
+    write(tmp_path, "client.py", "database = db.Client()\ndatabase.get('/items')\n")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == set()
+
+
+def test_syntax_errors_are_actionable_and_output_is_deterministic(tmp_path):
+    write(tmp_path, "bad.py", "def nope(:\n    pass\n")
+    write(tmp_path, "good.py", "def run():\n    return 1\n")
+    first = index_repository(tmp_path).to_dict()
+    second = index_repository(tmp_path).to_dict()
+    assert first == second
+    assert first["warnings"] == ["Python syntax error: bad.py:1"]
+    assert any(node["id"] == "Symbol:good.py:run:1" for node in first["nodes"])
+
+
+def test_environment_assignments_and_deletes_are_not_reads(tmp_path):
+    write(
+        tmp_path,
+        "main.py",
+        "import os\nos.environ['WRITE_ONLY'] = 'private'\n"
+        "del os.environ['DELETE_ONLY']\nvalue = os.environ['READ']\n"
+        "os.environ['BOTH'] += 'suffix'\n",
+    )
+    write(
+        tmp_path,
+        "web.js",
+        "process.env.WRITE_ONLY = 'private';\n"
+        "delete\nprocess.env.DELETE_ONLY;\nconst value = process.env.READ;\n"
+        "process.env.BOTH += 'suffix';\n",
+    )
+    graph = index_repository(tmp_path)
+    assert {node.properties["name"] for node in graph.nodes.values() if node.label == "EnvVar"} == {
+        "READ",
+        "BOTH",
+    }
+    assert len([edge for edge in graph.edges if edge.type == "READS_ENV"]) == 4
+
+
+def test_keyword_route_and_requests_arguments_link_supported_calls(tmp_path):
+    write(
+        tmp_path,
+        "server.py",
+        "from fastapi import FastAPI as API\nserver = API()\n"
+        "@server.post(path='/items')\ndef items():\n    return []\n"
+        "@server.api_route('/status')\ndef status():\n    return {}\n",
+    )
+    write(
+        tmp_path,
+        "client.py",
+        "import requests\nimport httpx\n"
+        "requests.request(method='POST', url='/items')\nhttpx.get(url='/status')\n",
+    )
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == {("File:client.py", "File:server.py")}
+    assert "Endpoint:POST /items" in graph.nodes
+    assert "Endpoint:GET /status" in graph.nodes
+
+
+def test_unknown_route_prefixes_methods_and_nonrouters_are_not_guessed(tmp_path):
+    write(
+        tmp_path,
+        "prefix.py",
+        "from fastapi import APIRouter\nrouter = APIRouter(prefix=prefix)\n"
+        "@router.get('/items')\ndef items():\n    return []\n",
+    )
+    write(
+        tmp_path,
+        "methods.py",
+        "from flask import Flask\napp = Flask(__name__)\n"
+        "@app.route(rule='/items', methods=dynamic_methods)\ndef items():\n    return []\n",
+    )
+    write(tmp_path, "cache.py", "app = Cache()\n@app.get('/items')\ndef items():\n    return []\n")
+    write(tmp_path, "client.js", "fetch('/items');")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == set()
+    assert not [edge for edge in graph.edges if edge.type == "EXPOSES_ROUTE"]
+    assert any("Unresolved route prefix:" in warning for warning in graph.warnings)
+    assert any("Unresolved route methods:" in warning for warning in graph.warnings)
+
+
+def test_fetch_object_options_follow_last_write_and_unknown_spread_semantics(tmp_path):
+    write(tmp_path, "get.py", "@app.get('/items')\ndef items():\n    return []\n")
+    write(tmp_path, "post.py", "@app.post('/items')\ndef items():\n    return []\n")
+    write(tmp_path, "duplicate.js", "fetch('/items', {method:'GET', method:'POST'});")
+    write(tmp_path, "known.js", "fetch('/items', {...options, method:'POST'});")
+    write(tmp_path, "unknown.js", "fetch('/items', {method:'POST', ...options});")
+    write(tmp_path, "shorthand.js", "fetch('/items', {method});")
+    write(tmp_path, "computed.js", "fetch('/items', {method:'GET', [dynamic]:1});")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == {
+        ("File:duplicate.js", "File:post.py"),
+        ("File:known.js", "File:post.py"),
+    }
+
+
+def test_javascript_jsx_uses_javascript_grammar_without_false_syntax_warning(tmp_path):
+    write(tmp_path, "server.py", "@app.get('/items')\ndef items():\n    return []\n")
+    write(
+        tmp_path,
+        "view.js",
+        "export function View() { return <button "
+        "onClick={() => fetch('/items')}>{process.env.PUBLIC_NAME}</button>; }\n",
+    )
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == {("File:view.js", "File:server.py")}
+    assert "EnvVar:PUBLIC_NAME" in graph.nodes
+    assert not any("syntax" in warning.lower() for warning in graph.warnings)
+
+
+def test_axios_bindings_and_unknown_base_urls_do_not_false_link(tmp_path):
+    write(tmp_path, "server.py", "@app.get('/items')\ndef items():\n    return []\n")
+    write(tmp_path, "bound.js", "import axios from 'axios';\naxios.get('/items');")
+    write(tmp_path, "commonjs.js", "const http = require('axios');\nhttp.get('/items');")
+    write(tmp_path, "custom.js", "const axios = new Cache();\naxios.get('/items');")
+    write(
+        tmp_path,
+        "external.js",
+        "import axios from 'axios';\naxios.get('/items', {baseURL:'https://external.test'});\n",
+    )
+    write(
+        tmp_path, "dynamic.js", "import axios from 'axios';\naxios({url:'/items', ...options});\n"
+    )
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "http") == {
+        ("File:bound.js", "File:server.py"),
+        ("File:commonjs.js", "File:server.py"),
+    }
+    assert any(
+        "Unresolved axios baseURL/options: external.js:" in warning for warning in graph.warnings
+    )
+
+
+def test_invalid_ignore_rules_skip_subtree_without_exporting_its_keys(tmp_path):
+    write(tmp_path, "main.py", "VALUE = 1\n")
+    write(tmp_path, "private/.gitignore", "\\\n")
+    write(tmp_path, "private/example.env", "PRIVATE_KEY=private-value\n")
+    graph = index_repository(tmp_path)
+    assert "File:main.py" in graph.nodes
+    assert "File:private/example.env" not in graph.nodes
+    assert "PRIVATE_KEY" not in json.dumps(graph.to_dict())
+    assert graph.warnings == [
+        "Skipped directory with unreadable or invalid ignore rules: private",
+    ]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Named pipes are unavailable")
+def test_nonregular_files_are_skipped_without_opening(tmp_path, monkeypatch):
+    pipe = tmp_path / "named-pipe"
+    os.mkfifo(pipe)
+    original_open = Path.open
+
+    def guarded_open(path, *args, **kwargs):
+        assert path != pipe, "Indexer attempted to open a named pipe"
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+    write(tmp_path, "main.py", "VALUE = 1\n")
+    graph = index_repository(tmp_path)
+    assert set(graph.nodes) == {"File:main.py"}
+
+
+def test_parser_resource_limits_warn_without_stopping_other_files(tmp_path):
+    write(tmp_path, "unary.py", "value=" + "-" * 10000 + "1\n")
+    write(tmp_path, "compose.yaml", "services: " + "[" * 1200 + "]" * 1200 + "\n")
+    write(tmp_path, "good.py", "def good():\n    return 1\n")
+    graph = index_repository(tmp_path)
+    assert "Symbol:good.py:good:1" in graph.nodes
+    assert "Could not parse Compose YAML: compose.yaml" in graph.warnings
+    # Different supported Python versions can reject deep unary syntax at either
+    # the syntax or resource limit before producing an AST.
+    assert any("unary.py" in warning for warning in graph.warnings)
