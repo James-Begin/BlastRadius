@@ -42,6 +42,11 @@ it does not substitute for the manual browser observations.
 | OpenTelemetry / `b825c7c257268081dcfeff52d0f053fce1ef2561` | 45,195,264 | 1,190,057 | 589 | 14 unknown |
 | FastAPI full stack / `aabb90126964a164e02aff39e7c385bb0598236d` | 17,420,288 | 1,356,420 | 238 | 1 unknown |
 
+Full native graphs contain 1,595 nodes / 5,748 relationships (LLM Graph Builder),
+8,324 / 33,479 (OpenTelemetry), and 1,225 / 2,930 (FastAPI full stack). All three
+use a 50-commit shallow history window. Python/JS/TS have the strongest source
+parsing coverage; polyglot protocol references do not imply full-language analysis.
+
 Exact metadata is in [the catalog](../web/public/seeds/catalog.json). Every browser
 node and relationship is backed by the matching native snapshot. All indexed files,
 vulnerability entities and `AFFECTS` evidence are retained. Tests confirm the same

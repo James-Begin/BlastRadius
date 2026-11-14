@@ -11,6 +11,7 @@ from pathlib import Path
 import relate
 
 from .graph import Graph
+from .history import _safe_history_text
 
 
 def add_first_party_git(
@@ -97,7 +98,7 @@ def add_first_party_git(
             "Commit",
             row["sha"],
             sha=row["sha"],
-            subject=row["subject"] or "",
+            subject=_safe_history_text(row["subject"] or ""),
             authored_at=authored.isoformat() if hasattr(authored, "isoformat") else str(authored),
             files_changed=row["files_changed"],
             provider="relate git-to-graph",
@@ -106,7 +107,10 @@ def add_first_party_git(
     for row in authors:
         digest = hashlib.sha256((row["email"] or "").lower().encode("utf-8")).hexdigest()
         author = graph.add_node(
-            "Author", digest, name=row["name"] or "", provider="relate git-to-graph"
+            "Author",
+            digest,
+            name=_safe_history_text(row["name"] or "", 64),
+            provider="relate git-to-graph",
         )
         author_ids.add(author)
         graph.add_edge(author, "AUTHORED", f"Commit:{row['sha']}", provider="relate git-to-graph")

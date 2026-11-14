@@ -148,8 +148,8 @@ def test_first_party_git_normalizes_only_current_files_and_hashes_emails(tmp_pat
         assert database.parent != repository
         with relate.connect(str(database)) as connection:
             connection.execute(
-                "CREATE (p:Person {email: 'private@example.invalid', name: 'Fixture'}), "
-                "(c:Commit {sha: 'abc', subject: 'fixture', "
+                "CREATE (p:Person {email: 'private@example.invalid', name: $name}), "
+                "(c:Commit {sha: 'abc', subject: $subject, "
                 "authored_at: datetime('2026-11-13T00:00:00Z'), "
                 "files_changed: 2}), (p)-[:AUTHORED]->(c), "
                 "(a:File {path: $current}), (b:File {path: $deleted}), "
@@ -157,6 +157,8 @@ def test_first_party_git_normalizes_only_current_files_and_hashes_emails(tmp_pat
                 {
                     "current": str(repository / "current.py"),
                     "deleted": str(repository / "deleted.py"),
+                    "name": "Fixture owner@private.invalid",
+                    "subject": "fixture token=fixture-secret https://user:pass@example.invalid/path?key=query-secret",
                 },
             )
         return subprocess.CompletedProcess(command, 0)
@@ -165,6 +167,9 @@ def test_first_party_git_normalizes_only_current_files_and_hashes_emails(tmp_pat
     add_first_party_git(graph, repository, relate_binary="relate", config_home=tmp_path / "config")
     assert "File:deleted.py" not in graph.nodes
     assert "private@example.invalid" not in json.dumps(graph.to_dict())
+    assert "owner@private.invalid" not in json.dumps(graph.to_dict())
+    assert "fixture-secret" not in json.dumps(graph.to_dict())
+    assert "query-secret" not in json.dumps(graph.to_dict())
     assert [edge.target for edge in graph.edges if edge.type == "TOUCHED"] == ["File:current.py"]
     assert graph.metadata["git_extension"]["commits"] == 1
     assert commands[0][0][1:3] == ["run", "git-to-graph"]
