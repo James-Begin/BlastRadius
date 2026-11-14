@@ -19,6 +19,48 @@ class AmbiguousEntity(ValueError):
     pass
 
 
+def _ghost_details(row: dict) -> dict:
+    """Expose optional bounded provenance without inventing it for old seeds."""
+    evidence = row.get("evidence", {})
+    ratio = evidence.get("author_overlap")
+    available = (
+        type(ratio) in {int, float}
+        and 0 <= ratio <= 1
+        and type(evidence.get("primary_author_overlap")) is bool
+        and type(evidence.get("shared_author_count")) is int
+        and evidence["shared_author_count"] >= 0
+    )
+    author_evidence = {"available": available, "complete": False}
+    if available:
+        author_evidence.update(
+            {
+                "complete": evidence.get("author_evidence_complete") is True,
+                "overlap": ratio,
+                "primary_overlap": evidence["primary_author_overlap"],
+                "shared_author_count": evidence["shared_author_count"],
+            }
+        )
+        for key in ("source_primary_authors", "target_primary_authors", "shared_authors"):
+            values = evidence.get(key)
+            author_evidence[key] = (
+                values[:3]
+                if isinstance(values, list) and all(isinstance(value, str) for value in values)
+                else []
+            )
+    shas, subjects = evidence.get("sample_commit_shas"), evidence.get("sample_commit_subjects")
+    samples = []
+    if isinstance(shas, list) and isinstance(subjects, list):
+        for sha, subject in zip(shas[:3], subjects[:3], strict=False):
+            if isinstance(sha, str) and sha and isinstance(subject, str):
+                samples.append({"sha": sha, "subject": subject})
+    return {
+        **row,
+        "author_evidence": author_evidence,
+        "sample_commits": samples,
+        "sample_subjects_available": bool(samples),
+    }
+
+
 class ImpactAnalyzer:
     def __init__(self, database: Path):
         self.database = database
@@ -67,6 +109,53 @@ class ImpactAnalyzer:
             or rows[0]["version"] != SCHEMA_VERSION
         ):
             raise ValueError("Not a supported BlastRadius store; index the repository again")
+
+    def _package_files(self, connection, root: dict) -> list[dict]:
+        root_id = root["id"]
+        initial = (
+            [{"id": root_id}]
+            if "Package" in root["labels"]
+            else self._query(
+                connection,
+                "MATCH (v:Entity {id:$id})-[:AFFECTS]->(p:Package) RETURN p.id AS id",
+                {"id": root_id},
+            )
+        )
+        chains = {row["id"]: [row["id"]] for row in initial}
+        frontier = sorted(chains)
+        for _ in range(12):
+            if not frontier:
+                break
+            rows = self._query(
+                connection,
+                "MATCH (p:Package)-[:DEPENDS_ON]->(target:Package) WHERE target.id IN $ids "
+                "RETURN p.id AS id,target.id AS target ORDER BY p.id,target.id",
+                {"ids": frontier},
+            )
+            following = []
+            for row in rows:
+                if row["id"] not in chains:
+                    chains[row["id"]] = [row["id"], *chains[row["target"]]]
+                    following.append(row["id"])
+            frontier = following
+        rows = self._query(
+            connection,
+            "MATCH (f:File)-[:IMPORTS_PKG]->(p:Package) WHERE p.id IN $ids "
+            "RETURN f.id AS id,f.path AS path,p.id AS package ORDER BY f.id,p.id",
+            {"ids": sorted(chains)},
+        )
+        return [
+            {
+                **row,
+                "type": "PACKAGE_REACHABILITY",
+                "evidence": {
+                    "kind": "package",
+                    "package_chain": chains[row["package"]],
+                    "evidence": "Observed package dependency chain (at most 12 package hops)",
+                },
+            }
+            for row in rows
+        ]
 
     def impact(self, entities: list[str], *, hops: int = 3, max_results: int = 500) -> dict:
         if type(hops) is not int or not 1 <= hops <= 8:
@@ -122,20 +211,54 @@ class ImpactAnalyzer:
                         paths[row["id"]] = []
                         remember_file(row["id"], row["path"])
                         anchors.add(row["id"])
-                elif "EnvVar" in labels or "Endpoint" in labels:
-                    rows = self._query(
-                        connection,
-                        "MATCH (f:File)-[r:READS_ENV|DECLARES_ENV|CALLS_ROUTE|EXPOSES_ROUTE]->"
-                        "(n:Entity {id: $id}) RETURN f.id AS id, f.path AS path, "
-                        "type(r) AS type, properties(r) AS evidence ORDER BY f.id, type(r)",
-                        {"id": root_id},
+                elif any(
+                    label in labels
+                    for label in (
+                        "EnvVar",
+                        "Endpoint",
+                        "Contract",
+                        "Service",
+                        "Package",
+                        "Vulnerability",
                     )
+                ):
+                    if "Service" in labels:
+                        rows = self._query(
+                            connection,
+                            "MATCH (s:Entity {id:$id})-[r:OWNS_FILE]->(f:File) "
+                            "RETURN f.id AS id,f.path AS path,type(r) AS type, "
+                            "properties(r) AS evidence",
+                            {"id": root_id},
+                        )
+                    elif "Package" in labels or "Vulnerability" in labels:
+                        rows = self._package_files(connection, root)
+                    else:
+                        rows = (
+                            self._query(
+                                connection,
+                                "MATCH (f:File)-[r:READS_ENV|DECLARES_ENV|"
+                                "CALLS_ROUTE|EXPOSES_ROUTE]->"
+                                "(n:Entity {id: $id}) RETURN f.id AS id, f.path AS path, "
+                                "type(r) AS type, properties(r) AS evidence ORDER BY f.id, type(r)",
+                                {"id": root_id},
+                            )
+                            if "Contract" not in labels
+                            else self._query(
+                                connection,
+                                "MATCH (f:File)-[r:READS_CONTRACT|WRITES_CONTRACT|"
+                                "DECLARES_CONTRACT]->"
+                                "(n:Entity {id:$id}) RETURN f.id AS id,f.path AS path,"
+                                "type(r) AS type,"
+                                "properties(r) AS evidence ORDER BY f.id,type(r)",
+                                {"id": root_id},
+                            )
+                        )
                     for row in sorted(rows, key=lambda item: json.dumps(item, sort_keys=True)):
                         candidate = [
                             {
                                 **row["evidence"],
-                                "source": row["id"],
-                                "target": root_id,
+                                "source": root_id if "Service" in labels else row["id"],
+                                "target": row["id"] if "Service" in labels else root_id,
                                 "type": row["type"],
                             }
                         ]
@@ -193,11 +316,48 @@ class ImpactAnalyzer:
                 for node, path in sorted(paths.items(), key=lambda item: (len(item[1]), item[0]))
                 if node not in anchors
             ]
+            symbol_paths: dict[str, list[dict]] = {
+                root["id"]: [] for root in roots if "Symbol" in root["labels"]
+            }
+            affected_symbols = []
+            for depth in range(hops):
+                frontier = [node for node, path in symbol_paths.items() if len(path) == depth]
+                if not frontier:
+                    break
+                rows = self._query(
+                    connection,
+                    "MATCH (caller:Symbol)-[r:CALLS]->(target:Symbol) WHERE target.id IN $ids "
+                    "RETURN caller.id AS id,caller.name AS name,caller.file AS file,"
+                    "target.id AS target,properties(r) AS evidence ORDER BY caller.id,target.id",
+                    {"ids": frontier},
+                )
+                for row in sorted(rows, key=lambda item: json.dumps(item, sort_keys=True)):
+                    if row["id"] in symbol_paths or len(affected_symbols) >= max_results:
+                        continue
+                    path = symbol_paths[row["target"]] + [
+                        {
+                            **row["evidence"],
+                            "source": row["id"],
+                            "target": row["target"],
+                            "type": "CALLS",
+                        }
+                    ]
+                    symbol_paths[row["id"]] = path
+                    affected_symbols.append(
+                        {
+                            "id": row["id"],
+                            "name": row["name"],
+                            "file": row["file"],
+                            "hops": len(path),
+                            "evidence": path,
+                        }
+                    )
             return {
                 "roots": roots,
                 "affected": affected,
+                "affected_symbols": affected_symbols,
                 "co_change_warnings": [
-                    ghost
+                    _ghost_details(ghost)
                     for ghost in sorted(ghosts, key=lambda row: json.dumps(row, sort_keys=True))
                     if ghost["id"] not in paths
                 ],

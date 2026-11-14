@@ -332,7 +332,7 @@ def test_search_validates_public_argument_types(dependency_database: Path) -> No
 def test_orphan_symbol_and_unsupported_root_fail_explicitly(tmp_path: Path) -> None:
     graph = Graph()
     symbol = graph.add_node("Symbol", "orphan", name="orphan")
-    service = graph.add_node("Service", "future", name="future")
+    service = graph.add_node("Unsupported", "future", name="future")
     analyzer = ImpactAnalyzer(save(graph, tmp_path))
     with pytest.raises(ValueError, match="one declaring File"):
         analyzer.impact([symbol])
@@ -449,3 +449,43 @@ def test_malformed_native_snapshot_fails_cleanly(tmp_path: Path) -> None:
         )
     with pytest.raises(ValueError, match="metadata must be a map"):
         read_graph(database)
+
+
+def test_ghost_details_are_bounded_and_old_seed_provenance_is_explicitly_unavailable(
+    tmp_path: Path,
+) -> None:
+    graph = Graph()
+    left = file(graph, "source.py")
+    right = file(graph, "partner.py")
+    graph.add_edge(left, "CO_CHANGED_WITH", right, shared_commits=3, confidence=1.0)
+    database = save(graph, tmp_path)
+    legacy = ImpactAnalyzer(database).impact([left])["co_change_warnings"][0]
+    assert legacy["author_evidence"] == {"available": False, "complete": False}
+    assert legacy["sample_commits"] == []
+    assert legacy["sample_subjects_available"] is False
+    graph.remove_edges("CO_CHANGED_WITH")
+    graph.add_edge(
+        left,
+        "CO_CHANGED_WITH",
+        right,
+        shared_commits=3,
+        confidence=1.0,
+        author_overlap=0.5,
+        primary_author_overlap=True,
+        shared_author_count=1,
+        author_evidence_complete=True,
+        source_primary_authors=["Shared"],
+        target_primary_authors=["Shared"],
+        shared_authors=["Shared"],
+        sample_commit_shas=["a" * 40, "b" * 40],
+        sample_commit_subjects=["Change one", "Change two"],
+    )
+    write_graph(graph, database)
+    actual = ImpactAnalyzer(database).impact([left])["co_change_warnings"][0]
+    assert actual["author_evidence"]["overlap"] == 0.5
+    assert actual["author_evidence"]["primary_overlap"] is True
+    assert actual["author_evidence"]["shared_authors"] == ["Shared"]
+    assert actual["sample_commits"] == [
+        {"sha": "a" * 40, "subject": "Change one"},
+        {"sha": "b" * 40, "subject": "Change two"},
+    ]

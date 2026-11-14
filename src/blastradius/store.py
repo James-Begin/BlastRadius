@@ -113,6 +113,9 @@ def write_graph(graph: Graph, database: Path) -> None:
                     "warnings": json.dumps(sorted(set(graph.warnings))),
                 },
             )
+            from .search import create_search_indexes
+
+            create_search_indexes(connection, graph)
             connection.commit()
         path.replace(database)
     finally:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -23,14 +24,25 @@ def repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def commit(repo: Path, *paths: str) -> str:
+def commit(
+    repo: Path,
+    *paths: str,
+    subject: str = "fixture change",
+    author: str | None = None,
+    email: str | None = None,
+) -> str:
     for name in paths:
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
         previous = path.read_text() if path.exists() else ""
         path.write_text(previous + "change\n")
     git(repo, "add", "--", *paths)
-    git(repo, "commit", "-m", "fixture change")
+    options = []
+    if author is not None:
+        options.extend(["-c", f"user.name={author}"])
+    if email is not None:
+        options.extend(["-c", f"user.email={email}"])
+    git(repo, *options, "commit", "-m", subject)
     return git(repo, "rev-parse", "HEAD")
 
 
@@ -56,13 +68,19 @@ def test_cochange_has_directional_confidence_and_latest_evidence(repo: Path) -> 
         "CO_CHANGED_WITH",
         "File:backend.py",
     )
-    assert edge.properties == {
+    expected = {
         "shared_commits": 3,
         "support": 3,
         "confidence": 1.0,
         "jaccard": 0.75,
         "last_sha": last_pair_sha,
     }
+    assert {key: edge.properties[key] for key in expected} == expected
+    assert edge.properties["author_overlap"] == 1.0
+    assert edge.properties["primary_author_overlap"] is True
+    assert edge.properties["shared_authors"] == ["History Test"]
+    assert edge.properties["sample_commit_shas"][0] == last_pair_sha
+    assert edge.properties["sample_commit_subjects"] == ["fixture change"] * 3
     assert graph.metadata["history"]["commits_scanned"] == 4
 
 
@@ -221,3 +239,108 @@ def test_history_reports_eligible_and_large_commit_counts(repo: Path) -> None:
     assert metadata["commits_with_indexed_files"] == 1
     assert metadata["large_commits_skipped"] == 1
     assert metadata["truncated"] is False
+
+
+def test_author_overlap_uses_the_same_window_and_distinguishes_primary_authors(repo: Path) -> None:
+    for _ in range(3):
+        commit(repo, "a.py", "b.py", author="Shared", email="shared@example.invalid")
+    for _ in range(4):
+        commit(repo, "a.py", author="Source owner", email="source@example.invalid")
+        commit(repo, "b.py", author="Target owner", email="target@example.invalid")
+    graph = graph_for("a.py", "b.py")
+
+    add_cochange_edges(graph, repo, min_confidence=0.4)
+
+    forward = next(edge for edge in graph.edges if edge.source == "File:a.py")
+    reverse = next(edge for edge in graph.edges if edge.source == "File:b.py")
+    assert forward.properties["author_overlap"] == pytest.approx(1 / 3)
+    assert forward.properties["shared_author_count"] == 1
+    assert forward.properties["primary_author_overlap"] is False
+    assert forward.properties["source_primary_authors"] == ["Source owner"]
+    assert forward.properties["target_primary_authors"] == ["Target owner"]
+    assert reverse.properties["source_primary_authors"] == ["Target owner"]
+    assert reverse.properties["target_primary_authors"] == ["Source owner"]
+    assert forward.properties["author_evidence_complete"] is True
+    assert "@example.invalid" not in json.dumps(graph.to_dict())
+
+
+def test_subject_samples_and_author_names_are_bounded_and_redacted(repo: Path) -> None:
+    subjects = [
+        "Fix https://user:private-password@example.invalid/path?token=private-query#fragment "
+        "password=private-assignment author@example.invalid",
+        "\x1b[31mReset\x1b[0m API_KEY=private-key sk-12345678901234567890",
+        "Update " + "x" * 300,
+    ]
+    shas = [
+        commit(
+            repo,
+            "a.py",
+            "b.py",
+            subject=subject,
+            author="Display author@example.invalid",
+            email="private-author@example.invalid",
+        )
+        for subject in subjects
+    ]
+    graph = graph_for("a.py", "b.py")
+
+    add_cochange_edges(graph, repo)
+
+    evidence = graph.edges[0].properties
+    assert evidence["sample_commit_shas"] == list(reversed(shas))
+    assert all(len(subject) <= 160 for subject in evidence["sample_commit_subjects"])
+    assert "https://example.invalid/path" in evidence["sample_commit_subjects"][-1]
+    assert evidence["source_primary_authors"] == ["Display [email]"]
+    serialized = json.dumps(graph.to_dict())
+    for secret in (
+        "private-password",
+        "private-query",
+        "private-assignment",
+        "private-key",
+        "sk-12345678901234567890",
+        "author@example.invalid",
+        "\\u001b",
+    ):
+        assert secret not in serialized
+
+
+def test_author_name_and_subject_limits_do_not_hide_actual_counts(repo: Path) -> None:
+    shas = [
+        commit(
+            repo, "a.py", "b.py", author=f"Person {index}", email=f"person-{index}@example.invalid"
+        )
+        for index in range(5)
+    ]
+    graph = graph_for("a.py", "b.py")
+    add_cochange_edges(graph, repo)
+    evidence = graph.edges[0].properties
+    assert evidence["shared_author_count"] == 5
+    assert evidence["source_author_count"] == 5
+    assert len(evidence["shared_authors"]) == 3
+    assert len(evidence["source_primary_authors"]) == 3
+    assert evidence["sample_commit_shas"] == list(reversed(shas))[:3]
+    assert evidence["shared_commits"] == 5
+
+
+def test_missing_optional_author_subject_details_preserve_cochange_support(repo: Path, monkeypatch):
+    from blastradius import history
+
+    for _ in range(3):
+        commit(repo, "a.py", "b.py")
+    original = history._git
+
+    def missing_details(directory, *arguments):
+        if arguments[0] == "show":
+            raise subprocess.CalledProcessError(1, "git show")
+        return original(directory, *arguments)
+
+    monkeypatch.setattr(history, "_git", missing_details)
+    graph = graph_for("a.py", "b.py")
+    add_cochange_edges(graph, repo)
+    assert len(graph.edges) == 2
+    assert graph.edges[0].properties["shared_commits"] == 3
+    assert graph.edges[0].properties["sample_commit_subjects"] == []
+    assert "author_overlap" not in graph.edges[0].properties
+    assert graph.edges[0].properties["author_evidence_complete"] is False
+    assert graph.metadata["history"]["detail_failures"] == 3
+    assert any("details unavailable" in warning for warning in graph.warnings)

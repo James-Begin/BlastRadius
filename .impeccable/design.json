@@ -1,0 +1,732 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-14T23:16:51.515223+00:00",
+  "title": "Design System: BlastRadius Studio",
+  "extensions": {
+    "colorMeta": {
+      "code": {
+        "role": "primary",
+        "displayName": "Code",
+        "canonical": "#38bdf8",
+        "tonalRamp": [
+          "oklch(15% 0.1390 232.66)",
+          "oklch(25% 0.1390 232.66)",
+          "oklch(35% 0.1390 232.66)",
+          "oklch(45% 0.1390 232.66)",
+          "oklch(60% 0.1390 232.66)",
+          "oklch(75% 0.1390 232.66)",
+          "oklch(85% 0.1390 232.66)",
+          "oklch(95% 0.1390 232.66)"
+        ]
+      },
+      "configuration": {
+        "role": "secondary",
+        "displayName": "Configuration",
+        "canonical": "#f59e0b",
+        "tonalRamp": [
+          "oklch(15% 0.1647 70.08)",
+          "oklch(25% 0.1647 70.08)",
+          "oklch(35% 0.1647 70.08)",
+          "oklch(45% 0.1647 70.08)",
+          "oklch(60% 0.1647 70.08)",
+          "oklch(75% 0.1647 70.08)",
+          "oklch(85% 0.1647 70.08)",
+          "oklch(95% 0.1647 70.08)"
+        ]
+      },
+      "boundary": {
+        "role": "tertiary",
+        "displayName": "Boundary",
+        "canonical": "#10b981",
+        "tonalRamp": [
+          "oklch(15% 0.1491 162.48)",
+          "oklch(25% 0.1491 162.48)",
+          "oklch(35% 0.1491 162.48)",
+          "oklch(45% 0.1491 162.48)",
+          "oklch(60% 0.1491 162.48)",
+          "oklch(75% 0.1491 162.48)",
+          "oklch(85% 0.1491 162.48)",
+          "oklch(95% 0.1491 162.48)"
+        ]
+      },
+      "advisory": {
+        "role": "secondary",
+        "displayName": "Advisory",
+        "canonical": "#ef6666",
+        "tonalRamp": [
+          "oklch(15% 0.1698 22.68)",
+          "oklch(25% 0.1698 22.68)",
+          "oklch(35% 0.1698 22.68)",
+          "oklch(45% 0.1698 22.68)",
+          "oklch(60% 0.1698 22.68)",
+          "oklch(75% 0.1698 22.68)",
+          "oklch(85% 0.1698 22.68)",
+          "oklch(95% 0.1698 22.68)"
+        ]
+      },
+      "history": {
+        "role": "tertiary",
+        "displayName": "History",
+        "canonical": "#e879f9",
+        "tonalRamp": [
+          "oklch(15% 0.2070 322.16)",
+          "oklch(25% 0.2070 322.16)",
+          "oklch(35% 0.2070 322.16)",
+          "oklch(45% 0.2070 322.16)",
+          "oklch(60% 0.2070 322.16)",
+          "oklch(75% 0.2070 322.16)",
+          "oklch(85% 0.2070 322.16)",
+          "oklch(95% 0.2070 322.16)"
+        ]
+      },
+      "dependency": {
+        "role": "neutral",
+        "displayName": "Dependency",
+        "canonical": "#a6b2c8",
+        "tonalRamp": [
+          "oklch(15% 0.0343 262.66)",
+          "oklch(25% 0.0343 262.66)",
+          "oklch(35% 0.0343 262.66)",
+          "oklch(45% 0.0343 262.66)",
+          "oklch(60% 0.0343 262.66)",
+          "oklch(75% 0.0343 262.66)",
+          "oklch(85% 0.0343 262.66)",
+          "oklch(95% 0.0343 262.66)"
+        ]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Canvas",
+        "canonical": "#0b0d10",
+        "tonalRamp": [
+          "oklch(15% 0.0072 258.37)",
+          "oklch(25% 0.0072 258.37)",
+          "oklch(35% 0.0072 258.37)",
+          "oklch(45% 0.0072 258.37)",
+          "oklch(60% 0.0072 258.37)",
+          "oklch(75% 0.0072 258.37)",
+          "oklch(85% 0.0072 258.37)",
+          "oklch(95% 0.0072 258.37)"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel",
+        "canonical": "#12151b",
+        "tonalRamp": [
+          "oklch(15% 0.0130 264.21)",
+          "oklch(25% 0.0130 264.21)",
+          "oklch(35% 0.0130 264.21)",
+          "oklch(45% 0.0130 264.21)",
+          "oklch(60% 0.0130 264.21)",
+          "oklch(75% 0.0130 264.21)",
+          "oklch(85% 0.0130 264.21)",
+          "oklch(95% 0.0130 264.21)"
+        ]
+      },
+      "chrome": {
+        "role": "neutral",
+        "displayName": "Chrome",
+        "canonical": "#11151b",
+        "tonalRamp": [
+          "oklch(15% 0.0137 258.36)",
+          "oklch(25% 0.0137 258.36)",
+          "oklch(35% 0.0137 258.36)",
+          "oklch(45% 0.0137 258.36)",
+          "oklch(60% 0.0137 258.36)",
+          "oklch(75% 0.0137 258.36)",
+          "oklch(85% 0.0137 258.36)",
+          "oklch(95% 0.0137 258.36)"
+        ]
+      },
+      "inspector": {
+        "role": "neutral",
+        "displayName": "Inspector",
+        "canonical": "#12161d",
+        "tonalRamp": [
+          "oklch(15% 0.0154 261.58)",
+          "oklch(25% 0.0154 261.58)",
+          "oklch(35% 0.0154 261.58)",
+          "oklch(45% 0.0154 261.58)",
+          "oklch(60% 0.0154 261.58)",
+          "oklch(75% 0.0154 261.58)",
+          "oklch(85% 0.0154 261.58)",
+          "oklch(95% 0.0154 261.58)"
+        ]
+      },
+      "elevated": {
+        "role": "neutral",
+        "displayName": "Elevated",
+        "canonical": "#181c24",
+        "tonalRamp": [
+          "oklch(15% 0.0167 264.16)",
+          "oklch(25% 0.0167 264.16)",
+          "oklch(35% 0.0167 264.16)",
+          "oklch(45% 0.0167 264.16)",
+          "oklch(60% 0.0167 264.16)",
+          "oklch(75% 0.0167 264.16)",
+          "oklch(85% 0.0167 264.16)",
+          "oklch(95% 0.0167 264.16)"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Border",
+        "canonical": "#232936",
+        "tonalRamp": [
+          "oklch(15% 0.0256 265.43)",
+          "oklch(25% 0.0256 265.43)",
+          "oklch(35% 0.0256 265.43)",
+          "oklch(45% 0.0256 265.43)",
+          "oklch(60% 0.0256 265.43)",
+          "oklch(75% 0.0256 265.43)",
+          "oklch(85% 0.0256 265.43)",
+          "oklch(95% 0.0256 265.43)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text",
+        "canonical": "#e9edf5",
+        "tonalRamp": [
+          "oklch(15% 0.0116 264.51)",
+          "oklch(25% 0.0116 264.51)",
+          "oklch(35% 0.0116 264.51)",
+          "oklch(45% 0.0116 264.51)",
+          "oklch(60% 0.0116 264.51)",
+          "oklch(75% 0.0116 264.51)",
+          "oklch(85% 0.0116 264.51)",
+          "oklch(95% 0.0116 264.51)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "canonical": "#a5b2c8",
+        "tonalRamp": [
+          "oklch(15% 0.0348 261.01)",
+          "oklch(25% 0.0348 261.01)",
+          "oklch(35% 0.0348 261.01)",
+          "oklch(45% 0.0348 261.01)",
+          "oklch(60% 0.0348 261.01)",
+          "oklch(75% 0.0348 261.01)",
+          "oklch(85% 0.0348 261.01)",
+          "oklch(95% 0.0348 261.01)"
+        ]
+      },
+      "action-fill": {
+        "role": "primary",
+        "displayName": "Action Fill",
+        "canonical": "#afdfff",
+        "tonalRamp": [
+          "oklch(15% 0.0667 237.70)",
+          "oklch(25% 0.0667 237.70)",
+          "oklch(35% 0.0667 237.70)",
+          "oklch(45% 0.0667 237.70)",
+          "oklch(60% 0.0667 237.70)",
+          "oklch(75% 0.0667 237.70)",
+          "oklch(85% 0.0667 237.70)",
+          "oklch(95% 0.0667 237.70)"
+        ]
+      },
+      "action-text": {
+        "role": "neutral",
+        "displayName": "Action Text",
+        "canonical": "#0c2739",
+        "tonalRamp": [
+          "oklch(15% 0.0470 241.07)",
+          "oklch(25% 0.0470 241.07)",
+          "oklch(35% 0.0470 241.07)",
+          "oklch(45% 0.0470 241.07)",
+          "oklch(60% 0.0470 241.07)",
+          "oklch(75% 0.0470 241.07)",
+          "oklch(85% 0.0470 241.07)",
+          "oklch(95% 0.0470 241.07)"
+        ]
+      },
+      "action-hover": {
+        "role": "primary",
+        "displayName": "Action Hover",
+        "canonical": "#d4eeff",
+        "tonalRamp": [
+          "oklch(15% 0.0359 236.48)",
+          "oklch(25% 0.0359 236.48)",
+          "oklch(35% 0.0359 236.48)",
+          "oklch(45% 0.0359 236.48)",
+          "oklch(60% 0.0359 236.48)",
+          "oklch(75% 0.0359 236.48)",
+          "oklch(85% 0.0359 236.48)",
+          "oklch(95% 0.0359 236.48)"
+        ]
+      },
+      "focus": {
+        "role": "primary",
+        "displayName": "Focus",
+        "canonical": "#77d2fb",
+        "tonalRamp": [
+          "oklch(15% 0.1044 229.12)",
+          "oklch(25% 0.1044 229.12)",
+          "oklch(35% 0.1044 229.12)",
+          "oklch(45% 0.1044 229.12)",
+          "oklch(60% 0.1044 229.12)",
+          "oklch(75% 0.1044 229.12)",
+          "oklch(85% 0.1044 229.12)",
+          "oklch(95% 0.1044 229.12)"
+        ]
+      },
+      "navigation": {
+        "role": "neutral",
+        "displayName": "Navigation",
+        "canonical": "#171d26",
+        "tonalRamp": [
+          "oklch(15% 0.0197 258.35)",
+          "oklch(25% 0.0197 258.35)",
+          "oklch(35% 0.0197 258.35)",
+          "oklch(45% 0.0197 258.35)",
+          "oklch(60% 0.0197 258.35)",
+          "oklch(75% 0.0197 258.35)",
+          "oklch(85% 0.0197 258.35)",
+          "oklch(95% 0.0197 258.35)"
+        ]
+      },
+      "navigation-selected": {
+        "role": "neutral",
+        "displayName": "Navigation Selected",
+        "canonical": "#283545",
+        "tonalRamp": [
+          "oklch(15% 0.0335 253.93)",
+          "oklch(25% 0.0335 253.93)",
+          "oklch(35% 0.0335 253.93)",
+          "oklch(45% 0.0335 253.93)",
+          "oklch(60% 0.0335 253.93)",
+          "oklch(75% 0.0335 253.93)",
+          "oklch(85% 0.0335 253.93)",
+          "oklch(95% 0.0335 253.93)"
+        ]
+      },
+      "navigation-text": {
+        "role": "neutral",
+        "displayName": "Navigation Text",
+        "canonical": "#daedff",
+        "tonalRamp": [
+          "oklch(15% 0.0317 246.70)",
+          "oklch(25% 0.0317 246.70)",
+          "oklch(35% 0.0317 246.70)",
+          "oklch(45% 0.0317 246.70)",
+          "oklch(60% 0.0317 246.70)",
+          "oklch(75% 0.0317 246.70)",
+          "oklch(85% 0.0317 246.70)",
+          "oklch(95% 0.0317 246.70)"
+        ]
+      },
+      "evidence": {
+        "role": "neutral",
+        "displayName": "Evidence",
+        "canonical": "#18212d",
+        "tonalRamp": [
+          "oklch(15% 0.0265 255.77)",
+          "oklch(25% 0.0265 255.77)",
+          "oklch(35% 0.0265 255.77)",
+          "oklch(45% 0.0265 255.77)",
+          "oklch(60% 0.0265 255.77)",
+          "oklch(75% 0.0265 255.77)",
+          "oklch(85% 0.0265 255.77)",
+          "oklch(95% 0.0265 255.77)"
+        ]
+      },
+      "evidence-border": {
+        "role": "neutral",
+        "displayName": "Evidence Border",
+        "canonical": "#2a3748",
+        "tonalRamp": [
+          "oklch(15% 0.0349 255.33)",
+          "oklch(25% 0.0349 255.33)",
+          "oklch(35% 0.0349 255.33)",
+          "oklch(45% 0.0349 255.33)",
+          "oklch(60% 0.0349 255.33)",
+          "oklch(75% 0.0349 255.33)",
+          "oklch(85% 0.0349 255.33)",
+          "oklch(95% 0.0349 255.33)"
+        ]
+      },
+      "evidence-text": {
+        "role": "neutral",
+        "displayName": "Evidence Text",
+        "canonical": "#ccd9e9",
+        "tonalRamp": [
+          "oklch(15% 0.0262 253.58)",
+          "oklch(25% 0.0262 253.58)",
+          "oklch(35% 0.0262 253.58)",
+          "oklch(45% 0.0262 253.58)",
+          "oklch(60% 0.0262 253.58)",
+          "oklch(75% 0.0262 253.58)",
+          "oklch(85% 0.0262 253.58)",
+          "oklch(95% 0.0262 253.58)"
+        ]
+      },
+      "ghost": {
+        "role": "neutral",
+        "displayName": "Ghost",
+        "canonical": "#211c2c",
+        "tonalRamp": [
+          "oklch(15% 0.0309 298.39)",
+          "oklch(25% 0.0309 298.39)",
+          "oklch(35% 0.0309 298.39)",
+          "oklch(45% 0.0309 298.39)",
+          "oklch(60% 0.0309 298.39)",
+          "oklch(75% 0.0309 298.39)",
+          "oklch(85% 0.0309 298.39)",
+          "oklch(95% 0.0309 298.39)"
+        ]
+      },
+      "ghost-border": {
+        "role": "neutral",
+        "displayName": "Ghost Border",
+        "canonical": "#483354",
+        "tonalRamp": [
+          "oklch(15% 0.0614 312.65)",
+          "oklch(25% 0.0614 312.65)",
+          "oklch(35% 0.0614 312.65)",
+          "oklch(45% 0.0614 312.65)",
+          "oklch(60% 0.0614 312.65)",
+          "oklch(75% 0.0614 312.65)",
+          "oklch(85% 0.0614 312.65)",
+          "oklch(95% 0.0614 312.65)"
+        ]
+      },
+      "ghost-text": {
+        "role": "neutral",
+        "displayName": "Ghost Text",
+        "canonical": "#ddc2e9",
+        "tonalRamp": [
+          "oklch(15% 0.0607 315.47)",
+          "oklch(25% 0.0607 315.47)",
+          "oklch(35% 0.0607 315.47)",
+          "oklch(45% 0.0607 315.47)",
+          "oklch(60% 0.0607 315.47)",
+          "oklch(75% 0.0607 315.47)",
+          "oklch(85% 0.0607 315.47)",
+          "oklch(95% 0.0607 315.47)"
+        ]
+      },
+      "dialog": {
+        "role": "neutral",
+        "displayName": "Dialog",
+        "canonical": "#151e2b",
+        "tonalRamp": [
+          "oklch(15% 0.0285 257.53)",
+          "oklch(25% 0.0285 257.53)",
+          "oklch(35% 0.0285 257.53)",
+          "oklch(45% 0.0285 257.53)",
+          "oklch(60% 0.0285 257.53)",
+          "oklch(75% 0.0285 257.53)",
+          "oklch(85% 0.0285 257.53)",
+          "oklch(95% 0.0285 257.53)"
+        ]
+      },
+      "dialog-border": {
+        "role": "neutral",
+        "displayName": "Dialog Border",
+        "canonical": "#45627c",
+        "tonalRamp": [
+          "oklch(15% 0.0543 246.26)",
+          "oklch(25% 0.0543 246.26)",
+          "oklch(35% 0.0543 246.26)",
+          "oklch(45% 0.0543 246.26)",
+          "oklch(60% 0.0543 246.26)",
+          "oklch(75% 0.0543 246.26)",
+          "oklch(85% 0.0543 246.26)",
+          "oklch(95% 0.0543 246.26)"
+        ]
+      },
+      "field": {
+        "role": "neutral",
+        "displayName": "Field",
+        "canonical": "#131e2b",
+        "tonalRamp": [
+          "oklch(15% 0.0299 253.15)",
+          "oklch(25% 0.0299 253.15)",
+          "oklch(35% 0.0299 253.15)",
+          "oklch(45% 0.0299 253.15)",
+          "oklch(60% 0.0299 253.15)",
+          "oklch(75% 0.0299 253.15)",
+          "oklch(85% 0.0299 253.15)",
+          "oklch(95% 0.0299 253.15)"
+        ]
+      },
+      "field-border": {
+        "role": "neutral",
+        "displayName": "Field Border",
+        "canonical": "#34465c",
+        "tonalRamp": [
+          "oklch(15% 0.0441 253.82)",
+          "oklch(25% 0.0441 253.82)",
+          "oklch(35% 0.0441 253.82)",
+          "oklch(45% 0.0441 253.82)",
+          "oklch(60% 0.0441 253.82)",
+          "oklch(75% 0.0441 253.82)",
+          "oklch(85% 0.0441 253.82)",
+          "oklch(95% 0.0441 253.82)"
+        ]
+      },
+      "secondary-action": {
+        "role": "neutral",
+        "displayName": "Secondary Action",
+        "canonical": "#1e2b3a",
+        "tonalRamp": [
+          "oklch(15% 0.0330 252.50)",
+          "oklch(25% 0.0330 252.50)",
+          "oklch(35% 0.0330 252.50)",
+          "oklch(45% 0.0330 252.50)",
+          "oklch(60% 0.0330 252.50)",
+          "oklch(75% 0.0330 252.50)",
+          "oklch(85% 0.0330 252.50)",
+          "oklch(95% 0.0330 252.50)"
+        ]
+      },
+      "secondary-action-border": {
+        "role": "neutral",
+        "displayName": "Secondary Action Border",
+        "canonical": "#3a5067",
+        "tonalRamp": [
+          "oklch(15% 0.0472 250.09)",
+          "oklch(25% 0.0472 250.09)",
+          "oklch(35% 0.0472 250.09)",
+          "oklch(45% 0.0472 250.09)",
+          "oklch(60% 0.0472 250.09)",
+          "oklch(75% 0.0472 250.09)",
+          "oklch(85% 0.0472 250.09)",
+          "oklch(95% 0.0472 250.09)"
+        ]
+      },
+      "secondary-action-text": {
+        "role": "neutral",
+        "displayName": "Secondary Action Text",
+        "canonical": "#b9d9ed",
+        "tonalRamp": [
+          "oklch(15% 0.0439 235.46)",
+          "oklch(25% 0.0439 235.46)",
+          "oklch(35% 0.0439 235.46)",
+          "oklch(45% 0.0439 235.46)",
+          "oklch(60% 0.0439 235.46)",
+          "oklch(75% 0.0439 235.46)",
+          "oklch(85% 0.0439 235.46)",
+          "oklch(95% 0.0439 235.46)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Workspace title",
+        "purpose": "Selected entity or analysis heading on the graph canvas."
+      },
+      "inspector-title": {
+        "displayName": "Inspector title",
+        "purpose": "Wrapping selected-entity name in the evidence pane."
+      },
+      "body": {
+        "displayName": "Interface body",
+        "purpose": "Readable application text; dense operational content uses the observed smaller sizes."
+      },
+      "label": {
+        "displayName": "Control label",
+        "purpose": "Compact task and action labels."
+      },
+      "code": {
+        "displayName": "Query and evidence",
+        "purpose": "Cypher, source paths and code-like evidence."
+      },
+      "metric": {
+        "displayName": "Measured metric",
+        "purpose": "Impact, warning and test counts."
+      },
+      "micro": {
+        "displayName": "Technical metadata",
+        "purpose": "Source identifiers, timings and result reasons."
+      },
+      "action-label": {
+        "displayName": "Primary action label",
+        "purpose": "Heavier 600 weight for the ice-filled primary action."
+      }
+    },
+    "shadows": [
+      {
+        "name": "graph-controls",
+        "value": "0 8px 28px #0008",
+        "purpose": "Detached graph control bar."
+      },
+      {
+        "name": "toast",
+        "value": "0 10px 35px #0008",
+        "purpose": "Transient confirmation above the workspace."
+      },
+      {
+        "name": "popover",
+        "value": "0 12px 44px #0009",
+        "purpose": "Dataset provenance popover."
+      },
+      {
+        "name": "command-search",
+        "value": "0 20px 80px #000b",
+        "purpose": "Command chooser above the application."
+      },
+      {
+        "name": "rail-overlay",
+        "value": "10px 0 40px #0008",
+        "purpose": "Narrow-screen scenario overlay."
+      },
+      {
+        "name": "inspector-overlay",
+        "value": "-10px 0 40px #0009",
+        "purpose": "Narrow-screen evidence overlay."
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-state",
+        "value": "background 0.16s, color 0.16s, border-color 0.16s",
+        "purpose": "Button and link state changes."
+      },
+      {
+        "name": "loading-spin",
+        "value": "spin 1s linear infinite",
+        "purpose": "Work-in-progress indicator only."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "transition: none; animation-duration: 0.01ms; animation-iteration-count: 1",
+        "purpose": "prefers-reduced-motion; spinner animation is removed completely."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "wide-min",
+        "value": "1700px"
+      },
+      {
+        "name": "compact-max",
+        "value": "1250px"
+      },
+      {
+        "name": "rail-overlay-max",
+        "value": "1080px"
+      },
+      {
+        "name": "inspector-overlay-max",
+        "value": "820px"
+      },
+      {
+        "name": "phone-max",
+        "value": "550px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ice-filled action for running an analysis or query.",
+      "html": "<button class=\"ds-primary\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m6 3 14 9-14 9V3Z\"/></svg>Run query</button>",
+      "css": ".ds-primary{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:34px;padding:8px 13px;border:0;border-radius:5px;background:#afdfff;color:#0c2739;font:600 11px \"Inter Variable\",sans-serif;cursor:pointer;transition:background .16s,color .16s,border-color .16s}.ds-primary:hover{background:#d4eeff}.ds-primary:focus-visible{outline:2px solid #77d2fb;outline-offset:3px}.ds-primary:disabled{opacity:.45;cursor:wait}"
+    },
+    {
+      "name": "Secondary Action",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Bordered action used beside stronger analysis actions.",
+      "html": "<button class=\"ds-secondary\">Copy MCP audit call</button>",
+      "css": ".ds-secondary{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:34px;padding:8px 13px;border:1px solid #3a5067;border-radius:5px;background:#1e2b3a;color:#b9d9ed;font:11px \"Inter Variable\",sans-serif;cursor:pointer;transition:background .16s,color .16s,border-color .16s}.ds-secondary:hover{background:#293e53}.ds-secondary:focus-visible{outline:2px solid #77d2fb;outline-offset:3px}.ds-secondary:disabled{opacity:.45;cursor:wait}"
+    },
+    {
+      "name": "File Filter Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Compact file filtering within the diff selection rail.",
+      "html": "<input class=\"ds-field\" aria-label=\"Filter files\" placeholder=\"Filter files\u2026\" />",
+      "css": ".ds-field{width:100%;border:1px solid #34465c;background:#131e2b;border-radius:5px;padding:8px;font:10px \"Inter Variable\",sans-serif;color:#e9edf5;caret-color:#38bdf8}.ds-field::placeholder{color:#a7bad1}.ds-field:focus-visible{outline:2px solid #77d2fb;outline-offset:3px}"
+    },
+    {
+      "name": "Analysis Mode Navigation",
+      "kind": "nav",
+      "refersTo": "mode-navigation",
+      "description": "Four real analysis modes in a compact inset group.",
+      "html": "<nav class=\"ds-modes\" aria-label=\"Analysis mode\"><button aria-pressed=\"true\">Impact</button><button aria-pressed=\"false\">Ghost coupling</button><button aria-pressed=\"false\">Advisories</button><button aria-pressed=\"false\">Diff gate</button></nav>",
+      "css": ".ds-modes{display:inline-flex;align-items:center;gap:5px;background:#171d26;border:1px solid #242d3b;padding:3px;border-radius:7px}.ds-modes button{display:flex;align-items:center;gap:7px;padding:7px 10px;border:0;border-radius:4px;background:none;font:11px \"Inter Variable\",sans-serif;color:#94a7bf;white-space:nowrap;cursor:pointer;transition:background .16s,color .16s,border-color .16s}.ds-modes button:hover{color:#d4e3f4;background:#202a36}.ds-modes button[aria-pressed=\"true\"]{color:#daedff;background:#283545}.ds-modes button:focus-visible{outline:2px solid #77d2fb;outline-offset:3px}"
+    },
+    {
+      "name": "Entity Type Chip",
+      "kind": "chip",
+      "refersTo": "entity-chip",
+      "description": "Outlined semantic entity label; this example uses configuration amber.",
+      "html": "<span class=\"ds-chip\">EnvVar</span>",
+      "css": ".ds-chip{display:inline-block;font:10px var(--mono,\"JetBrains Mono Variable\",monospace);color:#f59e0b;border:1px solid currentColor;border-radius:4px;padding:3px 6px;opacity:.9}"
+    },
+    {
+      "name": "Evidence Step",
+      "kind": "card",
+      "refersTo": "evidence-step",
+      "description": "Relationship evidence and an actual source location, distinct from the summary row.",
+      "html": "<div class=\"ds-evidence\"><span>IMPORTS</span><p>api/main.py \u2192 api/pricing.py</p><small>api/main.py:7</small></div>",
+      "css": ".ds-evidence{padding:7px 10px;border:1px solid #2a3748;border-radius:4px;background:#18212d;font-family:\"Inter Variable\",sans-serif;}.ds-evidence>span{color:#87c4e6;font:9px var(--mono,\"JetBrains Mono Variable\",monospace)}.ds-evidence>p{margin:5px 0;font-size:10px;line-height:1.5;color:#ccd9e9;overflow-wrap:anywhere}.ds-evidence>small{font:9px var(--mono,\"JetBrains Mono Variable\",monospace);color:#9cb5ce;overflow-wrap:anywhere}"
+    },
+    {
+      "name": "Historical Warning",
+      "kind": "card",
+      "refersTo": "ghost-warning",
+      "description": "Expandable co-change association; the preview uses the checked synthetic history fixture.",
+      "html": "<details class=\"ds-ghost\" open><summary><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m9 18 6-6-6-6\"/></svg><span>api/main.py \u2194 docs/contract.md</span><strong>100%</strong></summary><p>Historical association; investigate together.</p><code>4 shared commits</code></details>",
+      "css": ".ds-ghost{background:#211c2c;border:1px solid #483354;padding:11px;border-radius:5px;font-family:\"Inter Variable\",sans-serif;color:#ddc2e9}.ds-ghost summary{display:flex;gap:7px;align-items:center;cursor:pointer;list-style:none;font:9px var(--mono,\"JetBrains Mono Variable\",monospace);color:#ddc2e9}.ds-ghost summary>span{overflow-wrap:anywhere;min-width:0;flex:1;line-height:1.5}.ds-ghost summary>strong{font-size:12px;color:#eaa8f8;font-weight:500}.ds-ghost summary:focus-visible{outline:2px solid #77d2fb;outline-offset:3px}.ds-ghost p{font-size:10px;line-height:1.6;overflow-wrap:anywhere;margin:9px 0 14px}.ds-ghost code{font:10px var(--mono,\"JetBrains Mono Variable\",monospace);color:#e4b8f2}"
+    },
+    {
+      "name": "Command Search",
+      "kind": "custom",
+      "refersTo": "command-search",
+      "description": "Detached keyboard-oriented entity search with evidence reasons.",
+      "html": "<section class=\"ds-search\" role=\"dialog\" aria-label=\"Search the code graph\"><div class=\"ds-search-field\"><input aria-label=\"Search query\" placeholder=\"Search a symbol, file, key or advisory\u2026\" /><kbd>esc</kbd></div><div class=\"ds-search-results\"><button><span><strong>backend/score.py</strong><small>File:backend/score.py</small></span><span class=\"ds-reason\">fulltext</span></button></div><footer>\u2191 \u2193 navigate \u00b7 \u21b5 inspect</footer></section>",
+      "css": ".ds-search{width:660px;max-width:100%;background:#151e2b;border:1px solid #45627c;border-radius:12px;box-shadow:0 20px 80px #000b;overflow:hidden;font-family:\"Inter Variable\",sans-serif;color:#e9edf5}.ds-search-field{display:flex;align-items:center;gap:14px;padding:19px 20px;border-bottom:1px solid #32435a}.ds-search-field input{flex:1;min-width:0;background:none;border:0;font:15px \"Inter Variable\",sans-serif;color:#e5f4ff;caret-color:#38bdf8}.ds-search-field input::placeholder{color:#a2b3c9}.ds-search-field input:focus-visible{outline:2px solid #77d2fb;outline-offset:3px}.ds-search kbd{font:10px var(--mono,\"JetBrains Mono Variable\",monospace);background:#202630;border:1px solid #343d4c;border-radius:4px;padding:2px 5px;color:var(--muted,#a5b2c8)}.ds-search-results{padding:7px}.ds-search-results button{display:flex;align-items:center;gap:10px;width:100%;padding:12px 13px;border:0;border-radius:5px;background:none;text-align:left;color:#dbe9f7;cursor:pointer}.ds-search-results button:hover{background:#263b51}.ds-search-results button:focus-visible{outline:2px solid #77d2fb;outline-offset:3px}.ds-search-results button>span:first-child{flex:1;min-width:0}.ds-search-results strong{display:block;font-size:12px;font-weight:500}.ds-search-results small{display:block;margin-top:3px;color:#9fb8d2;font:9px/1.7 var(--mono,\"JetBrains Mono Variable\",monospace)}.ds-reason{border:1px solid #46627e;border-radius:3px;padding:1px 4px;font:8px var(--mono,\"JetBrains Mono Variable\",monospace);color:#9ed9f5}.ds-search footer{padding:12px 17px;border-top:1px solid #304157;color:#9ab1cc;font-size:9px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Evidence Workbench",
+    "overview": "Keep the approved dark developer-tool direction from\n`docs/plan/06_FRONTEND_UX_AND_DESIGN_SPEC.md`. The studio is a precise carbon-dark\nworkbench: quiet surrounding controls, a generous graph workspace and an inspector\nthat makes relationships readable. Sans-serif interface text and monospace evidence\nseparate navigation from technical detail without competing with the graph.\n\nThe system's signature is a selected entity and its explainable neighborhood. Layer\ncolors identify the kind of evidence; borders and tonal surfaces organize controls.\nStatus, provenance and uncertainty remain visible. The current implementation in\n`web/src/styles.css` and `web/src/App.tsx` supplies the tokens above; the surface's\nspecific composition remains in `.impeccable/surfaces/studio.md`.",
+    "keyCharacteristics": [
+      "Carbon surfaces with restrained blue-grey separation.",
+      "Compact controls around a graph-first workspace.",
+      "Stable semantic colors for code, configuration, boundaries, advisories and history.",
+      "Monospace paths, metrics and Cypher paired with a readable sans interface.",
+      "Measured state and explicit uncertainty instead of decorative certainty."
+    ],
+    "rules": [
+      {
+        "name": "The Evidence Color Rule",
+        "body": "Color describes an evidence category or a real state;\nnever use boundary green to imply that an unobserved advisory is safe.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Voices Rule",
+        "body": "Keep prose and navigation in the sans face; technical\nidentity and measured data use the mono face.",
+        "section": "typography"
+      },
+      {
+        "name": "The Grounded Surface Rule",
+        "body": "Use tonal separation for persistent layout; reserve\nstrong shadows for controls or surfaces that float above it.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** preserve the approved carbon-dark developer-tool direction.",
+      "**Do** use semantic color consistently across graph nodes, labels and evidence.",
+      "**Do** keep keyboard focus visible and honor reduced motion.",
+      "**Do** wrap identifiers and disclose scoped or incomplete data.",
+      "**Do** display engine-derived timings and actual relationship evidence."
+    ],
+    "donts": [
+      "**Don't** turn historical association into a proven dependency through its styling.",
+      "**Don't** color an unobserved advisory green or label it safe.",
+      "**Don't** replace the graph workspace with a decorative dashboard of metrics.",
+      "**Don't** introduce a second font pairing or a competing accent palette.",
+      "**Don't** hide long identifiers by expanding the entire application beyond the viewport."
+    ]
+  }
+}
