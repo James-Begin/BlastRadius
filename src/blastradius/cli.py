@@ -54,6 +54,9 @@ def parser() -> argparse.ArgumentParser:
     impact.add_argument("entity", nargs="+", help="Exact id, relative file path, env key, or name")
     _database(impact)
     impact.add_argument("--hops", type=int, default=3, help="Dependency depth (1–8)")
+    impact.add_argument(
+        "--max-results", type=int, default=500, help="Maximum affected files (default: 500)"
+    )
     _json_flag(impact)
 
     search = commands.add_parser("search", help="Find indexed entity ids by substring")
@@ -71,6 +74,9 @@ def parser() -> argparse.ArgumentParser:
     audit.add_argument("repository", type=Path)
     audit.add_argument("--base", default="HEAD")
     audit.add_argument("--hops", type=int, default=3)
+    audit.add_argument(
+        "--max-results", type=int, default=500, help="Maximum affected files (default: 500)"
+    )
     _database(audit)
     _json_flag(audit)
     cves = commands.add_parser(
@@ -171,17 +177,26 @@ def _git_identity(repository: Path) -> dict | None:
 
 
 def _audit(args) -> dict:
-    return audit_repository(args.db, args.repository, base=args.base, hops=args.hops)
+    return audit_repository(
+        args.db, args.repository, base=args.base, hops=args.hops, max_results=args.max_results
+    )
 
 
 def audit_repository(
-    database: Path, repository: Path, *, base: str = "HEAD", hops: int = 3
+    database: Path,
+    repository: Path,
+    *,
+    base: str = "HEAD",
+    hops: int = 3,
+    max_results: int = 500,
 ) -> dict:
     if type(hops) is not int or not isinstance(base, str):
         raise ValueError("Invalid audit depth or base revision")
     comparison_base = base
     if not 1 <= hops <= 8:
         raise ValueError("hops must be between 1 and 8")
+    if type(max_results) is not int or max_results < 1:
+        raise ValueError("max_results must be positive")
     root = repository.resolve()
     top = Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel")).removesuffix("\n")).resolve()
     if top != root:
@@ -251,7 +266,7 @@ def audit_repository(
     indexed = [f"File:{path}" for path in changed if f"File:{path}" in present]
     missing = [path for path in changed if f"File:{path}" not in present]
     analysis = (
-        ImpactAnalyzer(database).impact(indexed, hops=hops)
+        ImpactAnalyzer(database).impact(indexed, hops=hops, max_results=max_results)
         if indexed
         else {
             "roots": [],
@@ -317,7 +332,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         elif args.command == "impact":
             info = read_snapshot_info(args.db)
-            result = ImpactAnalyzer(args.db).impact(args.entity, hops=args.hops)
+            result = ImpactAnalyzer(args.db).impact(
+                args.entity, hops=args.hops, max_results=args.max_results
+            )
             result["warnings"] = info["warnings"]
         elif args.command == "audit":
             result = _audit(args)

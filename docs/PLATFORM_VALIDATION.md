@@ -1,6 +1,6 @@
 # Platform validation
 
-For the November 15 follow-up, current datasets, 262-test backend suite and
+For the November 15 follow-up, current datasets, 264-test backend suite and
 large-repository/browser integration findings, see [QA_STRESS_REPORT.md](QA_STRESS_REPORT.md).
 The measurements below remain the historical November 14 milestone.
 

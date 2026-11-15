@@ -113,6 +113,9 @@ these preview bounds do not promise unlimited engine memory for arbitrary Cypher
 - Large native writes stalled on portable-id joins and exceeded Relate's 64 MB
   WAL-record bound; native reads exceeded its single-result bound.
 - Search, MCP startup and CLI queries materialized whole graphs for metadata.
+- Native CLI impact/audit had no way to raise their default result cap. Both now
+  accept `--max-results`; installed-wheel checks on full VS Code return 1,000
+  affected files with an explicit partial-result flag at that bound.
 - Unbounded query output froze the browser; startup Retry did not refetch the catalog.
 - Import notices intercepted graph controls, 320px controls overflowed, and Enter
   could reopen search after selecting its result.
@@ -124,8 +127,8 @@ unchanged. Native reads page bounded ID ranges. Vendor safety limits remain inta
 
 ## Regression and reproduction
 
-- Python 3.12 with actual signed Relate/first-party extension: **262 passed**.
-- Python 3.10 and 3.13: **259 passed, three opt-in native-host tests skipped** each.
+- Python 3.12 with actual signed Relate/first-party extension: **264 passed**.
+- Python 3.10 and 3.13: **261 passed, three opt-in native-host tests skipped** each.
 - Actual WASM/worker suite: **12 passed**, including native/browser parity for all
   three pinned repos and independent positive/negative integration assertions.
 - Strict TypeScript, production build, Ruff and Prettier pass.
@@ -134,6 +137,12 @@ unchanged. Native reads page bounded ID ranges. Vendor safety limits remain inta
   JSON export and MCP startup. The full VS Code store also passes installed-wheel
   CLI and real stdio MCP queries, including positive diff impact, while preserving
   the database bytes and restoring the source change.
+
+The [Linux engineering workflow](https://github.com/James-Begin/BlastRadius/actions/runs/43736209660)
+passed all six jobs for `c1f3f263`: Python 3.10/3.12/3.13, installed-wheel packaging,
+the signed native extension and the studio. The later CLI cap checks are also in
+the PR's automated regression suite; [current checks](https://github.com/James-Begin/BlastRadius/pull/3/checks)
+track its latest revision.
 
 Run the small integration acceptance checks:
 
@@ -168,6 +177,9 @@ for those languages. Database identity uses supported literal Compose URLs;
 runtime credentials, dynamic URLs/SQL, session search paths, indirect configuration,
 custom import loaders and ambiguous service ownership can remain unresolved.
 Unknown database identities retain explicit repository-scope warnings.
+Shared Axios instances and wrapper clients with computed base URLs, as used by
+LLM Graph Builder, are outside the verified HTTP extraction cases; this report
+does not claim a complete backend-to-frontend HTTP chain for that repository.
 Analysis is conservative and file based; a model declaration can affect other
 consumers of the same source file. Missing paths never establish safety.
 

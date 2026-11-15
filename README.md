@@ -54,6 +54,7 @@ uv run blast-radius index /absolute/path/to/repo \
 
 uv run blast-radius impact src/api.py --hops 3
 uv run blast-radius impact 'Endpoint:POST /checkout' --json
+uv run blast-radius impact src/api.py --hops 5 --max-results 2000 --json
 uv run blast-radius audit /absolute/path/to/repo --base HEAD --json
 uv run blast-radius export .blastradius/export.seed.json
 ```
@@ -109,7 +110,8 @@ environment **key names**, package inventory and repository history.
 
 Impact follows consumer-to-provider `File → DEPENDS_ON → File` edges in reverse.
 It has cycle detection, deterministic shortest evidence, 1–8 dependency hops and a
-500-file result cap. Services, contracts, packages and advisories can also seed an
+500-file default result cap. The CLI's `impact` and `audit` commands accept
+`--max-results` to raise this bound for native analysis. Services, contracts, packages and advisories can also seed an
 impact query. Symbol roots begin with their declaring file; available call edges do
 not make this whole-program runtime analysis.
 

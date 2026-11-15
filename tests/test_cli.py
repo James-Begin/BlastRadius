@@ -93,6 +93,29 @@ def test_text_impact_includes_evidence_and_engine_time(project: Path, tmp_path: 
     assert "Relate query time:" in output.out
 
 
+@pytest.mark.parametrize("command", ["impact", "audit"])
+def test_native_cli_can_expand_a_truncated_result_bound(command, project, tmp_path, capsys):
+    database = tmp_path / "shop.rl"
+    index(project, database, capsys, "--no-history")
+    config = project / "backend/config.py"
+    config.write_text(config.read_text() + "# tracked change\n")
+    target = "backend/config.py" if command == "impact" else str(project)
+    arguments = [command, target, "--db", str(database), "--json"]
+    assert main([*arguments, "--max-results", "1"]) == 0
+    limited = json.loads(capsys.readouterr().out)
+    assert len(limited["affected"]) == 1 and limited["truncated"]
+    assert main([*arguments, "--max-results", "10"]) == 0
+    expanded = json.loads(capsys.readouterr().out)
+    assert {item["path"] for item in expanded["affected"]} == {
+        "backend/main.py",
+        "frontend/api.ts",
+        "frontend/main.ts",
+    }
+    assert not expanded["truncated"]
+    assert main([*arguments, "--max-results", "0"]) == 1
+    assert "max_results must be positive" in capsys.readouterr().err
+
+
 def test_audit_combines_staged_and_unstaged_tracked_changes(project: Path, tmp_path: Path, capsys):
     database = tmp_path / "shop.rl"
     index(project, database, capsys, "--no-history")

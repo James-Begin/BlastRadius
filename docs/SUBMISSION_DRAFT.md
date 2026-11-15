@@ -1,6 +1,6 @@
 # BlastRadius — submission draft
 
-**Draft only.** This document has not been submitted. Local release checks and Linux CI passed; the studio is deployed with owner-only access.
+**Draft only.** This document has not been submitted. Local release checks and Linux CI passed. The current QA build runs on localhost; an earlier studio build has an owner-only deployment.
 Judge-accessible sharing and the final submission remain pending. Dataset measurements below describe the committed pinned snapshots.
 
 ## Title and tagline
@@ -88,8 +88,8 @@ results when semantic coverage is unavailable. Advisory requests are also opt-in
 The repository contains offline extractor, persistence, CLI, MCP, extension,
 supply-chain, search and demo-parity regressions. Separate live checks exercise OSV,
 local embeddings and the real Relate host. Local release totals and browser results are recorded in
-[PLATFORM_VALIDATION.md](PLATFORM_VALIDATION.md). This draft does not claim that
-remote CI or a pending deployment has passed.
+[QA_STRESS_REPORT.md](QA_STRESS_REPORT.md). The Linux engineering workflow passed
+all six jobs. The current QA changes have not been republished to the hosted preview.
 
 This is conservative static analysis, not whole-program runtime verification.
 Dynamic dispatch, reflection, computed URLs/SQL, unsupported languages or package
@@ -101,7 +101,7 @@ paths, symbols and key names still describe the indexed repository.
 The pinned browser seeds are approximately 1.88 MB, 1.19 MB and 1.67 MB for LLM Graph
 Builder, OpenTelemetry and FastAPI full stack respectively. Their native stores
 retain the full indexed graphs. The saved LLM Graph Builder advisory snapshot has
-ten observed endpoint/package findings and fifteen unknown findings; these are
+twenty-two observed endpoint/package findings and three unknown findings; these are
 static evidence states, not a current exploitability assessment. Exact bytes,
 revisions and coverage are in the catalog.
 
