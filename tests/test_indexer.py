@@ -46,6 +46,40 @@ def test_from_import_suppresses_ambiguous_base_modules(tmp_path):
     assert graph.warnings == ["Ambiguous local import: src/main.py:1 (pkg)"]
 
 
+@pytest.mark.parametrize(
+    "marker", ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "__init__.py"]
+)
+def test_python_nested_project_roots_are_scoped_to_the_importing_service(tmp_path, marker):
+    for service in ("backend", "worker"):
+        project_marker = (
+            f"{service}/app/{marker}" if marker == "__init__.py" else f"{service}/{marker}"
+        )
+        write(tmp_path, project_marker, "")
+        write(tmp_path, f"{service}/app/models.py", "class User: pass\n")
+        write(tmp_path, f"{service}/app/main.py", "from app.models import User\n")
+    write(tmp_path, "outside.py", "from app.models import User\n")
+    graph = index_repository(tmp_path)
+    imports = dependencies(graph, "import")
+    assert ("File:backend/app/main.py", "File:backend/app/models.py") in imports
+    assert ("File:worker/app/main.py", "File:worker/app/models.py") in imports
+    assert not any(
+        source == "File:outside.py"
+        or source.startswith("File:backend/")
+        and target.startswith("File:worker/")
+        for source, target in imports
+    )
+
+
+def test_nested_python_project_does_not_silently_override_another_possible_runtime_root(tmp_path):
+    write(tmp_path, "app/models.py", "class User: pass\n")
+    write(tmp_path, "backend/pyproject.toml", "")
+    write(tmp_path, "backend/app/models.py", "class User: pass\n")
+    write(tmp_path, "backend/main.py", "from app.models import User\n")
+    graph = index_repository(tmp_path)
+    assert dependencies(graph, "import") == set()
+    assert any("Ambiguous local import" in warning for warning in graph.warnings)
+
+
 def test_from_import_keeps_base_package_and_distinct_named_children(tmp_path):
     write(tmp_path, "pkg/__init__.py", "VALUE = 1\n")
     write(tmp_path, "pkg/helper.py", "def help():\n    return 1\n")

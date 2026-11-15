@@ -11,7 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from .queries import ImpactAnalyzer
-from .store import read_graph
+from .store import read_snapshot_info
 
 
 def create_server(database: Path, repository: Path) -> FastMCP:
@@ -24,7 +24,7 @@ def create_server(database: Path, repository: Path) -> FastMCP:
     repository = Path(repository).resolve()
     if not repository.is_dir():
         raise ValueError("The configured repository must be an existing directory")
-    read_graph(database)  # Validate a read-only open; never create an empty database.
+    read_snapshot_info(database)  # Validate a read-only open; never create an empty database.
     server = FastMCP(
         "BlastRadius",
         instructions=(
@@ -40,9 +40,9 @@ def create_server(database: Path, repository: Path) -> FastMCP:
     @server.tool(annotations=annotations)
     def blast_radius(entity: str, hops: int = 3) -> dict:
         """Explain affected files and evidence paths for an exact entity id, path or name."""
-        graph = read_graph(database)
+        info = read_snapshot_info(database)
         result = ImpactAnalyzer(database).impact([entity], hops=hops)
-        result["warnings"] = graph.warnings
+        result["warnings"] = info["warnings"]
         return result
 
     @server.tool(annotations=annotations)
@@ -68,9 +68,9 @@ def create_server(database: Path, repository: Path) -> FastMCP:
         Results use the saved advisory snapshot and describe static reachability;
         they do not prove exploitability or the absence of vulnerabilities.
         """
-        from .supplychain import triage_cves as triage
+        from .supplychain import triage_database
 
-        return triage(read_graph(database))
+        return triage_database(database)
 
     @server.tool(annotations=annotations)
     def search_code_graph(query: str, limit: int = 25) -> dict:

@@ -82,3 +82,19 @@ def test_search_uses_only_a_local_model_and_falls_back_without_it(tmp_path, monk
         reason["kind"] != "vector" for match in result["matches"] for reason in match["reasons"]
     )
     assert result["warnings"]
+
+
+def test_search_does_not_materialize_unrelated_relationships(tmp_path, monkeypatch):
+    graph = Graph()
+    graph.add_node("File", "target.py", path="target.py", name="target.py")
+    database = tmp_path / "search.rl"
+    write_graph(graph, database)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError(
+            "Search must use snapshot metadata and indexes, not load the whole graph"
+        )
+
+    monkeypatch.setattr("blastradius.store.read_graph", forbidden)
+    result = search_code_graph(database, "target.py", semantic=False)
+    assert result["matches"][0]["id"] == "File:target.py"

@@ -15,7 +15,7 @@ import relate
 from . import __version__
 from .paths import validate_seed_destination
 from .queries import ImpactAnalyzer
-from .store import export_seed, read_graph, write_graph
+from .store import export_seed, read_graph, read_snapshot_info, write_graph
 
 
 def parser() -> argparse.ArgumentParser:
@@ -208,9 +208,9 @@ def audit_repository(
             if name
         }
     )
-    graph = read_graph(database)
+    info = read_snapshot_info(database)
     identity = _git_identity(root)
-    indexed_identity = graph.metadata.get("git")
+    indexed_identity = info["metadata"].get("git")
     identity_warnings = []
     if (
         not isinstance(indexed_identity, dict)
@@ -238,8 +238,18 @@ def audit_repository(
                 "The saved index was built at a different Git commit; "
                 "re-index for current coverage."
             )
-    indexed = [f"File:{path}" for path in changed if f"File:{path}" in graph.nodes]
-    missing = [path for path in changed if f"File:{path}" not in graph.nodes]
+    present = set()
+    with relate.connect(str(database), read_only=True) as connection:
+        for start in range(0, len(changed), 500):
+            present.update(
+                row["id"]
+                for row in connection.execute(
+                    "MATCH(f:File) WHERE f.id IN $ids RETURN f.id AS id",
+                    {"ids": [f"File:{path}" for path in changed[start : start + 500]]},
+                )
+            )
+    indexed = [f"File:{path}" for path in changed if f"File:{path}" in present]
+    missing = [path for path in changed if f"File:{path}" not in present]
     analysis = (
         ImpactAnalyzer(database).impact(indexed, hops=hops)
         if indexed
@@ -256,7 +266,7 @@ def audit_repository(
     analysis.update(
         {"changed_files": changed, "unindexed_changes": missing, "base": comparison_base}
     )
-    analysis["warnings"] = list(graph.warnings) + identity_warnings
+    analysis["warnings"] = list(info["warnings"]) + identity_warnings
     if missing:
         analysis["warnings"].append(
             "Some changed files are unindexed; impact coverage is incomplete."
@@ -306,13 +316,12 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"Warning: {warning}", file=sys.stderr)
                 return 0
         elif args.command == "impact":
-            graph = read_graph(args.db)
+            info = read_snapshot_info(args.db)
             result = ImpactAnalyzer(args.db).impact(args.entity, hops=args.hops)
-            result["warnings"] = graph.warnings
+            result["warnings"] = info["warnings"]
         elif args.command == "audit":
             result = _audit(args)
         elif args.command == "search":
-            read_graph(args.db)  # Validate the snapshot format before querying it.
             from .search import search_code_graph
 
             result = search_code_graph(
@@ -323,9 +332,9 @@ def main(argv: list[str] | None = None) -> int:
                     print(match["id"])
                 return 0
         elif args.command == "cves":
-            from .supplychain import triage_cves
+            from .supplychain import triage_database
 
-            result = triage_cves(read_graph(args.db))
+            result = triage_database(args.db)
             if not args.json:
                 for finding in result["findings"]:
                     print(

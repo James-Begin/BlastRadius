@@ -1,5 +1,9 @@
 # Platform validation
 
+For the November 15 follow-up, current datasets, 262-test backend suite and
+large-repository/browser integration findings, see [QA_STRESS_REPORT.md](QA_STRESS_REPORT.md).
+The measurements below remain the historical November 14 milestone.
+
 Observed November 14, 2026, on macOS ARM64. This report covers the v0.2 platform
 milestone. [BACKEND_VALIDATION.md](BACKEND_VALIDATION.md) remains the historical
 November 13 v0.1 baseline; its remaining-feature list is superseded by current code.

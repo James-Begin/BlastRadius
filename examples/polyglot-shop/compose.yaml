@@ -1,0 +1,17 @@
+services:
+  orders:
+    build: ./orders
+    environment:
+      DATABASE_URL: postgresql://orders:fixture-private@orders-db/commerce
+      FEATURE_ENABLED: true
+  support:
+    build: ./support
+    environment:
+      DATABASE_URL: postgresql://support:fixture-private@support-db/support
+      FEATURE_ENABLED: true
+  reporting:
+    build: ./reporting
+    environment:
+      DATABASE_URL: postgresql+asyncpg://reports:fixture-private@orders-db:5432/commerce
+  web:
+    build: ./web

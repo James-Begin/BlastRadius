@@ -170,7 +170,7 @@ select option {
   height: 100dvh;
   display: grid;
   grid-template-rows: 64px minmax(0, 1fr) 27px;
-  min-width: 350px;
+  min-width: 320px;
 }
 .appbar {
   background: #11151b;
@@ -1234,6 +1234,7 @@ select option {
   margin: 0 3px;
 }
 .toast {
+  pointer-events: none;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1251,6 +1252,9 @@ select option {
   box-shadow: 0 10px 35px #0008;
   font-size: 11px;
   line-height: 1.6;
+}
+.toast button {
+  pointer-events: auto;
 }
 .toast > svg {
   color: #b4eddb;
@@ -1904,6 +1908,26 @@ select option {
     right: 15px;
     top: 140px;
     padding: 12px;
+  }
+}
+@media (max-width: 370px) {
+  .brand-studio {
+    display: none;
+  }
+  .canvas-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 24px 24px;
+    width: calc(100% - 24px);
+  }
+  .hops-control {
+    grid-column: 1 / -1;
+    justify-content: center;
+  }
+  .canvas-controls > .control-divider {
+    display: none;
+  }
+  .direction select {
+    width: 100%;
   }
 }
 @media (prefers-reduced-motion: reduce) {

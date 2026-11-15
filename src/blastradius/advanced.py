@@ -8,13 +8,14 @@ Unresolved dispatch, database identities and runtime configuration remain unknow
 from __future__ import annotations
 
 import ast
+import hashlib
 import posixpath
 import re
 import stat
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import yaml
 from tree_sitter_language_pack import get_parser
@@ -71,12 +72,16 @@ class _Context:
     ts: dict[str, object] = field(default_factory=dict)
     parents: dict[str, dict] = field(default_factory=dict)
     symbols: dict[str, _Symbol] = field(default_factory=dict)
+    symbols_by_file: dict[str, dict[str, _Symbol]] = field(
+        default_factory=lambda: defaultdict(dict)
+    )
     by_node: dict[tuple[str, int], _Symbol] = field(default_factory=dict)
     bindings: dict[str, list[_Binding]] = field(default_factory=lambda: defaultdict(list))
     owners: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
     service_keys: dict[str, str] = field(default_factory=dict)
     compose_env: dict[tuple[str, str], set[str]] = field(default_factory=lambda: defaultdict(set))
     model_tables: dict[str, str] = field(default_factory=dict)
+    service_databases: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
 
     def warn(self, message: str) -> None:
         self.graph.warnings.append(message)
@@ -93,8 +98,8 @@ class _Context:
     def line_symbol(self, file: str, line: int) -> _Symbol | None:
         candidates = [
             s
-            for s in self.symbols.values()
-            if s.file == file and s.start <= line <= s.end and s.kind != "class"
+            for s in self.symbols_by_file[file].values()
+            if s.start <= line <= s.end and s.kind != "class"
         ]
         return (
             min(candidates, key=lambda s: (s.end - s.start, -len(s.scope))) if candidates else None
@@ -133,10 +138,13 @@ class _Context:
         evidence: str,
         symbol: _Symbol | None = None,
         confidence: str = "static",
+        schema_change: bool = False,
     ) -> None:
         properties = dict(
             file=file, line=line, evidence=evidence, confidence=confidence, extractor="advanced"
         )
+        if schema_change:
+            properties["schema_change"] = True
         self.graph.add_edge(f"File:{file}", relation, contract, **properties)
         owner = symbol or self.line_symbol(file, line)
         if owner:
@@ -211,6 +219,7 @@ def _record_symbol(
         node_id, file, name, scope, node, start, end, kind, {name.lstrip("*") for name in arguments}
     )
     ctx.symbols[node_id] = symbol
+    ctx.symbols_by_file[file][node_id] = symbol
     ctx.by_node[file, node.id if file in ctx.ts else id(node)] = symbol
     return symbol
 
@@ -369,9 +378,10 @@ def _typescript_symbols(ctx: _Context, file: str, source: str) -> None:
         if definition is not node:
             ctx.by_node[file, node.id] = symbol
     for node in _ts_nodes(tree):
-        owner = ctx.symbol(file, node)
-        if owner and node.type == "variable_declarator":
-            owner.bound.update(_ts_pattern_names(node.child_by_field_name("name"), content))
+        if node.type == "variable_declarator":
+            owner = ctx.symbol(file, node)
+            if owner:
+                owner.bound.update(_ts_pattern_names(node.child_by_field_name("name"), content))
         if node.type != "import_statement":
             continue
         module = _ts_string(node.child_by_field_name("source"), content)
@@ -407,28 +417,28 @@ def _resolve_symbol(ctx: _Context, file: str, name: str, owner: _Symbol | None) 
     parts = name.split(".")
     enclosing_bound = any(
         parts[0] in symbol.bound
-        for symbol in ctx.symbols.values()
-        if symbol.file == file and scope[: len(symbol.qualified)] == symbol.qualified
+        for symbol in ctx.symbols_by_file[file].values()
+        if scope[: len(symbol.qualified)] == symbol.qualified
     )
     if owner and enclosing_bound and parts[0] not in {"self", "cls", "this"}:
         local = [
             s
-            for s in ctx.symbols.values()
-            if s.file == file and s.name == name and s.scope == owner.qualified
+            for s in ctx.symbols_by_file[file].values()
+            if s.name == name and s.scope == owner.qualified
         ]
         if not local:
             return None
     if parts[0] in {"self", "cls", "this"} and owner and owner.scope:
         candidates = [
             s
-            for s in ctx.symbols.values()
-            if s.file == file and s.qualified == (*owner.scope, *parts[1:])
+            for s in ctx.symbols_by_file[file].values()
+            if s.qualified == (*owner.scope, *parts[1:])
         ]
     else:
         candidates = [
             s
-            for s in ctx.symbols.values()
-            if s.file == file and s.name == name and scope[: len(s.scope)] == s.scope
+            for s in ctx.symbols_by_file[file].values()
+            if s.name == name and scope[: len(s.scope)] == s.scope
         ]
         if candidates:
             depth = max(len(s.scope) for s in candidates)
@@ -448,9 +458,11 @@ def _resolve_symbol(ctx: _Context, file: str, name: str, owner: _Symbol | None) 
                         wanted = binding.name + "." + wanted
                 else:
                     continue
-                for symbol in ctx.symbols.values():
-                    if symbol.file not in binding.files:
-                        continue
+                for symbol in (
+                    item
+                    for target_file in binding.files
+                    for item in ctx.symbols_by_file[target_file].values()
+                ):
                     if ".".join(symbol.qualified) == wanted:
                         candidates.append(symbol)
                     elif wanted == "default" and symbol.scope == () and symbol.file in ctx.ts:
@@ -548,6 +560,49 @@ def _services(ctx: _Context) -> None:
                 "Service", key, name=name, compose_file=file, runtime="unknown", scope=key
             )
             ctx.service_keys[service] = key
+            environment = _yaml_value(config, "environment")
+            database_urls = []
+            if isinstance(environment, MappingNode):
+                database_urls = [(_scalar(k), _scalar(v)) for k, v in environment.value]
+            elif isinstance(environment, SequenceNode):
+                database_urls = [
+                    tuple(value.split("=", 1))
+                    for entry in environment.value
+                    if (value := _scalar(entry)) and "=" in value
+                ]
+            for variable, value in database_urls:
+                if (
+                    variable
+                    not in {
+                        "DATABASE_URL",
+                        "DB_URL",
+                        "SQLALCHEMY_DATABASE_URI",
+                        "SQLALCHEMY_DATABASE_URL",
+                    }
+                    or not value
+                ):
+                    continue
+                try:
+                    url = urlsplit(value)
+                    engine = url.scheme.split("+", 1)[0].lower()
+                    engine = "postgresql" if engine == "postgres" else engine
+                    host, database = (url.hostname or "").lower(), unquote(url.path.lstrip("/"))
+                    if engine not in {"postgresql", "mysql", "mariadb"} or not host or not database:
+                        continue
+                    if any(char in host + database for char in "${}"):
+                        continue
+                    port = url.port or (5432 if engine == "postgresql" else 3306)
+                    # Container loopback addresses belong to the individual service.
+                    origin = key if host in {"localhost", "127.0.0.1", "::1"} else file
+                    identity = repr((origin, engine, host, port, database))
+                    scope = hashlib.sha256(identity.encode()).hexdigest()[:24]
+                    ctx.service_databases[service].add(scope)
+                except ValueError:
+                    ctx.warn(f"Unresolved database identity: {file}:{name}")
+            if len(ctx.service_databases[service]) == 1:
+                ctx.graph.nodes[service].properties["database_scope"] = next(
+                    iter(ctx.service_databases[service])
+                )
             build = _yaml_value(config, "build")
             context = (
                 _scalar(_yaml_value(build, "context"))
@@ -1072,16 +1127,37 @@ _SQL = [
 ]
 
 
-def _table(ctx: _Context, name: str) -> str | None:
+def _table(ctx: _Context, name: str, file: str) -> str | None:
     name = re.sub(r'[\s"`\[\]]', "", name).lower()
     if not re.fullmatch(r"[A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)?", name):
         return None
+    owners = ctx.owners.get(file, set())
+    identities = [ctx.service_databases[owner] for owner in owners]
+    known = set().union(*identities) if identities else set()
+    if known and (len(known) != 1 or any(len(identity) != 1 for identity in identities)):
+        ctx.warn(f"SQL database identity is ambiguous; contract links suppressed: {file}")
+        return None
+    database = next(iter(known)) if known else ""
+    key = f"sql:{database + ':' if database else ''}{name}"
+    database_properties = {}
+    if database:
+        existing = ctx.graph.nodes.get(f"Contract:{key}")
+        services = set(existing.properties.get("database_services", [])) if existing else set()
+        services.update(ctx.graph.nodes[owner].properties["name"] for owner in owners)
+        database_properties = {
+            "database_scope": database,
+            "database_services": sorted(services),
+            "summary": (
+                f"Table {name}; explicit database identity used by {', '.join(sorted(services))}"
+            ),
+        }
     return ctx.graph.add_node(
         "Contract",
-        f"sql:{name}",
+        key,
         name=name,
         kind="sql_table",
-        scope="repository",
+        scope="database" if database else "repository",
+        **database_properties,
         confidence="heuristic",
     )
 
@@ -1102,7 +1178,7 @@ def _sql_text(ctx: _Context, file: str, query: str, line: int) -> None:
             table_name = match.group(1)
             if table_name.lower() in ctes:
                 continue
-            if contract := _table(ctx, table_name):
+            if contract := _table(ctx, table_name, file):
                 at = line + sanitized[: match.start()].count("\n")
                 ctx.usage(
                     file,
@@ -1112,6 +1188,7 @@ def _sql_text(ctx: _Context, file: str, query: str, line: int) -> None:
                     f"SQL {relation.removesuffix('_CONTRACT').lower()} table "
                     f"{ctx.graph.nodes[contract].properties['name']}",
                     confidence="heuristic",
+                    schema_change=bool(re.match(r"(?:ALTER|DROP)\s+TABLE\b", match.group(), re.I)),
                 )
 
 
@@ -1133,7 +1210,7 @@ def _sql_contracts(ctx: _Context) -> None:
         )
         if table_name is None and is_table:
             table_name = symbol.name.lower()
-        if table_name and (contract := _table(ctx, table_name)):
+        if table_name and (contract := _table(ctx, table_name, symbol.file)):
             ctx.model_tables[symbol.id] = contract
             ctx.usage(
                 symbol.file,
@@ -1188,7 +1265,7 @@ def _sql_contracts(ctx: _Context) -> None:
                 }:
                     index = 1 if operation == "create_index" else 0
                     if len(node.args) > index and (name := _literal(node.args[index])):
-                        if contract := _table(ctx, name):
+                        if contract := _table(ctx, name, file):
                             relation = (
                                 "DECLARES_CONTRACT"
                                 if operation == "create_table"
@@ -1200,16 +1277,18 @@ def _sql_contracts(ctx: _Context) -> None:
                                 relation,
                                 contract,
                                 f"Alembic {operation} table {name}",
+                                schema_change=True,
                             )
                     if operation == "rename_table" and len(node.args) > 1:
                         name = _literal(node.args[1])
-                        if name and (contract := _table(ctx, name)):
+                        if name and (contract := _table(ctx, name, file)):
                             ctx.usage(
                                 file,
                                 node.lineno,
                                 "DECLARES_CONTRACT",
                                 contract,
                                 f"Alembic rename target table {name}",
+                                schema_change=True,
                             )
             is_selector = function in selectors or (
                 isinstance(node.func, ast.Attribute)
@@ -1225,14 +1304,17 @@ def _sql_contracts(ctx: _Context) -> None:
                     ctx, file, _dotted(model_reference), ctx.symbol(file, node)
                 )
                 if target and target.id in ctx.model_tables:
-                    ctx.usage(
-                        file,
-                        node.lineno,
-                        relation,
-                        ctx.model_tables[target.id],
-                        f"model {operation} uses table",
-                        confidence="heuristic",
-                    )
+                    declared = ctx.graph.nodes[ctx.model_tables[target.id]]
+                    contract = _table(ctx, declared.properties["name"], file)
+                    if contract:
+                        ctx.usage(
+                            file,
+                            node.lineno,
+                            relation,
+                            contract,
+                            f"model {operation} uses table",
+                            confidence="heuristic",
+                        )
     for file, tree in ctx.ts.items():
         content = ctx.sources[file].encode()
         for node in _ts_nodes(tree):
@@ -1610,10 +1692,18 @@ def _generated_references(
 def _contract_projection(ctx: _Context) -> None:
     providers: dict[str, set[str]] = defaultdict(set)
     for edge in ctx.graph.edges:
-        if edge.type == "DECLARES_CONTRACT" and edge.source.startswith("File:"):
+        if (
+            edge.type == "DECLARES_CONTRACT" or edge.properties.get("schema_change")
+        ) and edge.source.startswith("File:"):
             providers[edge.target].add(edge.source.removeprefix("File:"))
     for edge in list(ctx.graph.edges):
-        if edge.type in {"READS_CONTRACT", "WRITES_CONTRACT"} and edge.source.startswith("File:"):
+        sql_declaration = (
+            edge.type == "DECLARES_CONTRACT"
+            and ctx.graph.nodes[edge.target].properties.get("kind") == "sql_table"
+        )
+        if (
+            edge.type in {"READS_CONTRACT", "WRITES_CONTRACT"} or sql_declaration
+        ) and edge.source.startswith("File:"):
             file = edge.source.removeprefix("File:")
             for provider in sorted(providers[edge.target]):
                 ctx.dependency(
@@ -1661,7 +1751,9 @@ def enrich_source_graph(graph: Graph, root: Path) -> None:
         )
         graph.warnings = [warning for warning in graph.warnings if warning != obsolete]
     if any(
-        node.label == "Contract" and node.properties.get("kind") == "sql_table"
+        node.label == "Contract"
+        and node.properties.get("kind") == "sql_table"
+        and node.properties.get("scope") == "repository"
         for node in graph.nodes.values()
     ):
         ctx.warn(
@@ -1671,7 +1763,10 @@ def enrich_source_graph(graph: Graph, root: Path) -> None:
     graph.metadata["source_coverage"] = {
         "calls": "static local/import aliases; runtime dispatch and rebinding unresolved",
         "services": "Compose build contexts and explicit env_file; volumes/proxies unresolved",
-        "sql": "literal SQL/models/Alembic; database identity unknown",
+        "sql": (
+            "literal SQL/models/Alembic; literal Compose database URLs scoped; "
+            "other identities unknown"
+        ),
         "protobuf": "schema declarations and provenance-based generated type references",
     }
     graph.warnings = sorted(set(graph.warnings))

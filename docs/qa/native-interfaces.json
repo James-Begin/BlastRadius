@@ -1,0 +1,89 @@
+{
+  "installed_wheel": true,
+  "source_restored": true,
+  "database_unchanged": true,
+  "checks": [
+    {
+      "interface": "cli",
+      "command": "search",
+      "seconds": 5.104,
+      "affected": 0,
+      "matches": 25,
+      "changed": [],
+      "scan": null
+    },
+    {
+      "interface": "cli",
+      "command": "impact",
+      "seconds": 5.708,
+      "affected": 500,
+      "matches": 0,
+      "changed": [],
+      "scan": null
+    },
+    {
+      "interface": "cli",
+      "command": "cves",
+      "seconds": 4.313,
+      "affected": 0,
+      "matches": 0,
+      "changed": [],
+      "scan": {
+        "complete": false,
+        "status": "not_run"
+      }
+    },
+    {
+      "interface": "cli",
+      "command": "audit",
+      "seconds": 8.456,
+      "affected": 500,
+      "matches": 0,
+      "changed": [
+        "src/vs/base/common/event.ts"
+      ],
+      "scan": null
+    },
+    {
+      "interface": "mcp",
+      "command": "search_code_graph",
+      "seconds": 4.86,
+      "affected": 0,
+      "matches": 10,
+      "changed": [],
+      "scan": null
+    },
+    {
+      "interface": "mcp",
+      "command": "blast_radius",
+      "seconds": 5.407,
+      "affected": 500,
+      "matches": 0,
+      "changed": [],
+      "scan": null
+    },
+    {
+      "interface": "mcp",
+      "command": "audit_git_diff",
+      "seconds": 7.666,
+      "affected": 500,
+      "matches": 0,
+      "changed": [
+        "src/vs/base/common/event.ts"
+      ],
+      "scan": null
+    },
+    {
+      "interface": "mcp",
+      "command": "triage_cves",
+      "seconds": 4.056,
+      "affected": 0,
+      "matches": 0,
+      "changed": [],
+      "scan": {
+        "complete": false,
+        "status": "not_run"
+      }
+    }
+  ]
+}

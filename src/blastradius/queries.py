@@ -177,6 +177,8 @@ class ImpactAnalyzer:
             file_names: dict[str, str] = {}
             anchors: set[str] = set()
             seeds: dict[str, list[dict]] = {}
+            terminal_declarations: set[str] = set()
+            propagating_seeds: set[str] = set()
 
             def evidence_key(path: list[dict]) -> str:
                 return json.dumps(path, sort_keys=True)
@@ -253,7 +255,24 @@ class ImpactAnalyzer:
                                 {"id": root_id},
                             )
                         )
+                    # A data schema can declare several independent contracts.
+                    # Code declarations (for example SQLModel) still propagate
+                    # through their file imports and API consumers.
+                    declarations = {
+                        row["id"]
+                        for row in rows
+                        if row["type"] == "DECLARES_CONTRACT"
+                        and row["path"].lower().endswith((".proto", ".sql"))
+                    }
                     for row in sorted(rows, key=lambda item: json.dumps(item, sort_keys=True)):
+                        if ("Contract" in labels and row["id"] in declarations) or (
+                            "EnvVar" in labels
+                            and root["properties"].get("service")
+                            and row["type"] == "DECLARES_ENV"
+                        ):
+                            terminal_declarations.add(row["id"])
+                        else:
+                            propagating_seeds.add(row["id"])
                         candidate = [
                             {
                                 **row["evidence"],
@@ -272,7 +291,16 @@ class ImpactAnalyzer:
             truncated = False
             # Each frontier contains only files at one depth. Every file is visited once.
             for depth in range(hops):
-                frontier = sorted(node for node, path in paths.items() if len(path) == depth)
+                frontier = sorted(
+                    node
+                    for node, path in paths.items()
+                    if len(path) == depth
+                    and (
+                        node not in terminal_declarations
+                        or node in propagating_seeds
+                        or node in anchors
+                    )
+                )
                 candidates = dict(seeds) if depth == 0 else {}
                 rows = []
                 if frontier:

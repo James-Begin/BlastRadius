@@ -1,0 +1,5 @@
+syntax = "proto3";
+package shop;
+message OrderRequest { string id = 1; }
+message UnrelatedRequest { string id = 1; }
+service Orders { rpc Create(OrderRequest) returns (OrderRequest); }

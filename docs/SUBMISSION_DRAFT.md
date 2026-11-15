@@ -98,7 +98,7 @@ History is sampled, audits use a saved graph and tracked files, and advisories
 reflect their saved scan. Source bodies and environment values are omitted, but
 paths, symbols and key names still describe the indexed repository.
 
-The pinned browser seeds are approximately 1.93 MB, 1.19 MB and 1.36 MB for LLM Graph
+The pinned browser seeds are approximately 1.88 MB, 1.19 MB and 1.67 MB for LLM Graph
 Builder, OpenTelemetry and FastAPI full stack respectively. Their native stores
 retain the full indexed graphs. The saved LLM Graph Builder advisory snapshot has
 ten observed endpoint/package findings and fifteen unknown findings; these are

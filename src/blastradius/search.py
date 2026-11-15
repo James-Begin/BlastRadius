@@ -115,10 +115,9 @@ def search_code_graph(
         raise ValueError("Query must be a string of at most 2000 characters")
     if type(limit) is not int or not 1 <= limit <= 200:
         raise ValueError("limit must be between 1 and 200")
-    from .store import read_graph
+    from .store import read_metadata
 
-    graph = read_graph(database)
-    embedding = graph.metadata.get("embedding", {})
+    embedding = read_metadata(database).get("embedding", {})
     warnings = []
     explicit_vector = query_vector is not None
     if query_vector is None and semantic and embedding.get("symbols", 0):

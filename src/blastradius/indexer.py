@@ -685,6 +685,23 @@ def _resolve_python(reference: _Import, sources: dict[str, str]) -> tuple[list[s
         prefixes = ["", "src"]
         parts = parent.split("/") if parent else []
         prefixes += ["/".join(parts[: i + 1]) for i, part in enumerate(parts) if part == "src"]
+        # Monorepos commonly run a Python application from a nested project
+        # directory. Use only this importer's enclosing project/package, never
+        # every directory containing a similarly named module in the repository.
+        directory = parent
+        while directory:
+            if any(
+                posixpath.join(directory, marker) in sources
+                for marker in ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt")
+            ):
+                prefixes.extend((directory, posixpath.join(directory, "src")))
+                break
+            directory = posixpath.dirname(directory)
+        package = parent
+        while package and posixpath.join(package, "__init__.py") in sources:
+            package = posixpath.dirname(package)
+        if package != parent:
+            prefixes.append(package)
         prefixes = list(dict.fromkeys(prefixes))
 
     def candidates(module: str, search_roots: list[str]) -> list[tuple[str, str]]:

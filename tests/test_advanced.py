@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from blastradius.advanced import enrich_source_graph
 from blastradius.graph import Graph
 from blastradius.indexer import index_repository
@@ -257,6 +259,104 @@ def test_sql_comments_values_and_nonexecuted_docs_do_not_create_contracts(tmp_pa
     )
     names = {node.properties["name"] for node in graph.nodes.values() if node.label == "Contract"}
     assert names == {"real_table", "actual"}
+
+
+@pytest.mark.parametrize(
+    "left,right,shared",
+    [
+        (
+            "postgresql://app:secret-left@orders-db/orders",
+            "postgresql://app:secret-right@support-db/support",
+            False,
+        ),
+        (
+            "postgresql://app:secret-left@db/orders",
+            "postgresql://app:secret-right@db/support",
+            False,
+        ),
+        (
+            "postgresql://app:secret-left@db/commerce",
+            "postgresql+asyncpg://report:secret-right@db:5432/commerce",
+            True,
+        ),
+        (
+            "postgresql://app:secret-left@localhost/commerce",
+            "postgresql://app:secret-right@localhost/commerce",
+            False,
+        ),
+        (
+            "postgres://app:secret-left@db/commerce",
+            "postgresql://app:secret-right@db:5432/commerce",
+            True,
+        ),
+        (
+            "mysql://app:secret-left@db/commerce",
+            "mysql+pymysql://app:secret-right@db:3306/commerce",
+            True,
+        ),
+        (
+            "mysql://app:secret-left@db/orders",
+            "mysql://app:secret-right@db/support",
+            False,
+        ),
+        (
+            "mariadb://app:secret-left@db/commerce",
+            "mariadb+mariadbconnector://app:secret-right@db:3306/commerce",
+            True,
+        ),
+        (
+            "mariadb://app:secret-left@db/orders",
+            "mariadb://app:secret-right@db/support",
+            False,
+        ),
+        (
+            "postgresql://app:secret-left@db:5432/commerce",
+            "postgresql://app:secret-right@db:5433/commerce",
+            False,
+        ),
+    ],
+)
+def test_literal_compose_database_identity_separates_same_named_tables(
+    tmp_path, left, right, shared
+):
+    graph = enriched(
+        tmp_path,
+        {
+            "compose.yaml": "services:\n  orders:\n    build: ./orders\n    environment:\n"
+            f"      DATABASE_URL: {left}\n  support:\n    build: ./support\n    environment:\n"
+            f"      DATABASE_URL: {right}\n",
+            "orders/schema.sql": "CREATE TABLE users (id integer);\n",
+            "orders/api.py": 'def load(db):\n    return db.execute("SELECT * FROM users")\n',
+            "support/schema.sql": "CREATE TABLE users (id integer);\n",
+            "support/api.py": 'def load(db):\n    return db.execute("SELECT * FROM users")\n',
+        },
+    )
+    contracts = [n for n in graph.nodes.values() if n.label == "Contract"]
+    assert len(contracts) == (1 if shared else 2)
+    assert all(n.properties["scope"] == "database" for n in contracts)
+    assert ("orders/api.py", "orders/schema.sql") in deps(graph, "contract")
+    assert ("support/api.py", "support/schema.sql") in deps(graph, "contract")
+    assert (("orders/api.py", "support/schema.sql") in deps(graph, "contract")) is shared
+    assert (("support/api.py", "orders/schema.sql") in deps(graph, "contract")) is shared
+    serialized = json.dumps(graph.to_dict())
+    assert "secret-left" not in serialized and "secret-right" not in serialized
+    assert left not in serialized and right not in serialized
+
+
+def test_shared_context_with_conflicting_database_identity_is_explicitly_unknown(tmp_path):
+    graph = enriched(
+        tmp_path,
+        {
+            "compose.yaml": "services:\n  first:\n    build: ./app\n    environment:\n"
+            "      DATABASE_URL: postgresql://app:secret@db/first\n"
+            "  second:\n    build: ./app\n    environment:\n"
+            "      DATABASE_URL: postgresql://app:secret@db/second\n",
+            "app/schema.sql": "CREATE TABLE users (id integer);\n",
+            "app/api.py": 'def load(db):\n    return db.execute("SELECT * FROM users")\n',
+        },
+    )
+    assert not deps(graph, "contract")
+    assert any("SQL database identity is ambiguous" in warning for warning in graph.warnings)
 
 
 def test_proto_packages_messages_services_imports_and_generated_python_ts_references(tmp_path):

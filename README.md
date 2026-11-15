@@ -7,10 +7,9 @@ command extension.
 
 The v0.2.0 platform includes package/advisory analysis, local semantic search, three
 pinned real-world datasets and a working React/WASM studio in `web/`. Local backend
-and browser checks are recorded in [platform validation](docs/PLATFORM_VALIDATION.md);
-[Open the owner-only studio](https://blastradius-studio-jbegin.lovely-vine-4439.chatgpt.site) with your ChatGPT account.
-The deployment succeeded; this automation session could verify its sign-in gate only.
-The same production build passed the local browser checks.
+and browser checks are recorded in [platform validation](docs/PLATFORM_VALIDATION.md)
+and the [large-repository and integration QA report](docs/QA_STRESS_REPORT.md).
+Run the [studio locally](#browser-studio-and-development) without a sign-in.
 
 ## First result
 
@@ -95,7 +94,7 @@ reported; known repository mismatches are rejected.
 | --- | --- |
 | Code | Python AST and JS/TS Tree-sitter symbols/imports; conservative statically resolved call relationships |
 | HTTP and configuration | Static method/path calls, common mounted FastAPI/Flask routes, Compose services, host/prefix evidence, dotenv and environment key scope |
-| Contracts | SQL/SQLModel/Alembic table evidence and Protobuf declarations/generated-reference matching with ambiguity warnings |
+| Contracts | SQL/SQLModel/Alembic table evidence; literal Compose PostgreSQL/MySQL/MariaDB URL scoping; Protobuf generated references in Python, JS/TS, Go, Java and C# |
 | Packages | npm manifests and package-lock v1/v2/v3, pinned requirements, registry packages and dependency edges from `uv.lock` |
 | Advisories | OSV batch lookup plus full records, CVSS 2/3/4, fixed versions and actual endpoint/import/package proof paths |
 | History | Commit/file provenance, hashed author identities and directional co-change warnings separate from dependencies |
@@ -148,9 +147,9 @@ Three pinned real-world snapshots are committed:
 
 | Repository | Revision | Native store | Browser seed | Saved advisory findings |
 | --- | --- | ---: | ---: | --- |
-| [LLM Graph Builder](https://github.com/neo4j-labs/llm-graph-builder/tree/a728de68d8c75720081816d47b5900a84d93fdcf) | `a728de6` | 23.81 MB | 1.93 MB | 10 reachable, 15 unknown |
+| [LLM Graph Builder](https://github.com/neo4j-labs/llm-graph-builder/tree/a728de68d8c75720081816d47b5900a84d93fdcf) | `a728de6` | 24.29 MB | 1.88 MB | 22 reachable, 3 unknown |
 | [OpenTelemetry demo](https://github.com/open-telemetry/opentelemetry-demo/tree/b825c7c257268081dcfeff52d0f053fce1ef2561) | `b825c7c` | 45.20 MB | 1.19 MB | 14 unknown |
-| [FastAPI full stack](https://github.com/fastapi/full-stack-fastapi-template/tree/aabb90126964a164e02aff39e7c385bb0598236d) | `aabb901` | 17.42 MB | 1.36 MB | 1 unknown |
+| [FastAPI full stack](https://github.com/fastapi/full-stack-fastapi-template/tree/aabb90126964a164e02aff39e7c385bb0598236d) | `aabb901` | 18.03 MB | 1.67 MB | 1 unknown |
 
 Sizes are decimal, rounded; exact bytes and provenance are in
 [the catalog](web/public/seeds/catalog.json). Native stores are in `demos/`, browser
@@ -227,6 +226,14 @@ uv run pytest -q
 uv run ruff check src tests scripts
 uv run ruff format --check src tests scripts
 ```
+
+Browser imports are bounded to 8 MB, 15,000 nodes and 100,000 relationships.
+Impact previews show at most 500 affected files by default; the canvas and custom
+query output have separate visible limits. Use native stores for a full large
+repository. QA indexed all 20,488 supported files in a pinned VS Code checkout
+into 236,548 nodes and 897,066 relationships, then exercised an explicitly reduced
+browser slice. See [the report](docs/QA_STRESS_REPORT.md) for measurements,
+cross-language acceptance cases and remaining coverage limits.
 
 Default tests are offline after dependency installation. Opt-in tests using a real
 Relate CLI or first-party extension require their pre-provisioned tools. CI defines

@@ -247,6 +247,57 @@ test('portable seeds may omit optional presentation metadata and warnings', asyn
   } finally { engine.dispose(); }
 });
 
+test('real pipeline preserves five-language contracts, database isolation, migrations and service-scoped environment', async () => {
+  const python = process.env.PYTHON_EXECUTABLE ?? join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  const program = 'import json;from pathlib import Path;from blastradius.pipeline import build_graph;print(json.dumps(build_graph(Path("examples/polyglot-shop"),history=False).to_dict()))';
+  const built = spawnSync(python, ['-c', program], {cwd:root,encoding:'utf8',timeout:30000});
+  assert.equal(built.status, 0, built.stderr);
+  const seed = JSON.parse(built.stdout);
+  const orders = seed.edges.find((edge) => edge.source === 'File:orders/schema.sql' && edge.type === 'DECLARES_CONTRACT').target;
+  const support = seed.edges.find((edge) => edge.source === 'File:support/schema.sql' && edge.type === 'DECLARES_CONTRACT').target;
+  assert.notEqual(orders, support);
+  const entities = [orders,support,'File:orders/migration.py','File:orders/schema.sql','Contract:proto:shop.OrderRequest','File:schemas/shop.proto','EnvVar:compose.yaml:orders:FEATURE_ENABLED','File:compose.yaml'];
+  const expected = native(seed, entities);
+  const engine = makeEngine();
+  try {
+    await call(engine, 'load', {seed});
+    for (const entity of entities) {
+      const actual = await call(engine, 'impact', {entities:[entity],hops:3});
+      assert.deepEqual(actual.affected, expected.impacts[entity].affected, entity);
+      const files = actual.affected.map((row) => row.path);
+      if (entity === support) assert.deepEqual(new Set(files), new Set(['support/api.py','support/schema.sql']));
+      if (entity.includes('FEATURE_ENABLED')) assert.ok(!files.includes('support/api.py'));
+      if (entity === 'File:orders/migration.py') assert.ok(files.includes('web/app.ts'));
+      if (entity.startsWith('Contract:proto:')) {
+        for (const file of ['orders/api.py','web/api.ts','go/client.go','java/Client.java','csharp/Client.cs']) assert.ok(files.includes(file),file);
+        assert.ok(!files.includes('unrelated.py'), 'another message in the same schema must stay separate');
+      }
+      if (entity === 'File:schemas/shop.proto') assert.ok(files.includes('unrelated.py'));
+    }
+  } finally { engine.dispose(); }
+});
+
+test('large custom results and nested collections have a bounded wire preview and trace', async () => {
+  const engine = makeEngine();
+  try {
+    await call(engine, 'load', { seed: fixture() });
+    const result = await call(engine, 'query', { query: 'UNWIND range(1,100000) AS i RETURN i' });
+    assert.equal(result.rows_total, 100000);
+    assert.equal(result.rows_returned, 500);
+    assert.equal(result.envelope.rows.length, 500);
+    assert.equal(result.rows_truncated, true);
+    assert.ok(result.warnings.some((warning) => warning.includes('preview')));
+    assert.ok(JSON.stringify(result).length < 250000, 'trace must not retain the original unbounded rows');
+    const nested = await call(engine, 'query', { query: 'RETURN range(1,100000) AS items' });
+    assert.equal(nested.rows_total, 1);
+    assert.equal(nested.envelope.rows[0].items.length, 100);
+    assert.equal(nested.values_truncated, true);
+    const count = await call(engine, 'query', { query: 'MATCH (n:File) RETURN count(n) AS count' });
+    assert.equal(count.envelope.rows[0].count, 8);
+    assert.equal(count.rows_truncated, false);
+  } finally { engine.dispose(); }
+});
+
 test('ambiguous aliases, invalid operations and trap responses are explicit; poisoned engines never continue', async () => {
   const seed = fixture();
   seed.nodes.push({ id: 'EnvVar:other', label: 'EnvVar', properties: { name: 'KEY' } });
@@ -287,6 +338,10 @@ test('all three committed repositories swap cleanly, run preset vectors and matc
         const actual = await call(engine, 'impact', { entities: [entity] });
         assert.deepEqual(actual.affected, expected.impacts[entity].affected, `${name}: ${entity}`);
         assert.deepEqual(actual.co_change_warnings, expected.impacts[entity].co_change_warnings, name);
+        if (name === 'fastapi-fullstack' && entity === 'Contract:sql:item') {
+          assert.ok(actual.affected.some(row => row.path === 'backend/app/api/routes/items.py'),
+            'SQLModel declarations must continue into API consumers');
+        }
       }
       for (const query of Object.keys(seed.metadata.embedding.query_vectors)) {
         const actual = await call(engine, 'search', { query, limit: 10 });

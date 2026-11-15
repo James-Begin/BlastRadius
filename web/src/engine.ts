@@ -10,6 +10,52 @@ const MAX_NODES = 15_000;
 const MAX_EDGES = 100_000;
 const MAX_DISPLAY_NODES = 100;
 const MAX_DISPLAY_EDGES = 800;
+const MAX_QUERY_ROWS = 500;
+
+// Bound the data crossing into React, including one-row collect()/range() results.
+// Queries still execute normally in the worker; the inspector is a result preview.
+function previewRows(rows: Record<string, any>[], budget = { items: 10_000, characters: 100_000 }, maximum = MAX_QUERY_ROWS) {
+  let valuesTruncated = false;
+  const visit = (value: any, depth = 0): any => {
+    if (--budget.items < 0 || budget.characters <= 0 || depth > 12) {
+      valuesTruncated = true;
+      return '[preview omitted]';
+    }
+    if (typeof value === 'string') {
+      const length = Math.max(0, Math.min(4000, budget.characters));
+      budget.characters -= Math.min(value.length, length);
+      if (value.length > length) { valuesTruncated = true; return value.slice(0, length) + '…'; }
+      return value;
+    }
+    if (Array.isArray(value)) {
+      const result = [];
+      for (const item of value.slice(0, 100)) {
+        if (budget.items <= 0 || budget.characters <= 0) break;
+        result.push(visit(item, depth + 1));
+      }
+      if (result.length < value.length) valuesTruncated = true;
+      return result;
+    }
+    if (value && typeof value === 'object') {
+      const result: Record<string, any> = Object.create(null);
+      const entries = Object.entries(value);
+      for (const [key, child] of entries.slice(0, 100)) {
+        if (budget.items <= 0 || budget.characters <= 0) break;
+        budget.characters -= key.length;
+        result[key] = visit(child, depth + 1);
+      }
+      if (Object.keys(result).length < entries.length) valuesTruncated = true;
+      return result;
+    }
+    return value;
+  };
+  const preview = [];
+  for (const row of rows.slice(0, maximum)) {
+    if (budget.items <= 0 || budget.characters <= 0) break;
+    preview.push(visit(row));
+  }
+  return { rows: preview, total: rows.length, rowsTruncated: preview.length < rows.length, valuesTruncated };
+}
 const FULLTEXT = 'CREATE FULLTEXT INDEX search_entities IF NOT EXISTS FOR (n:Entity) '
   + 'ON EACH [n.id,n.name,n.path,n.signature,n.summary]';
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
@@ -237,13 +283,29 @@ export class Engine {
       planError = explained.envelope.error;
     }
     const subgraph = explicitGraph ?? this.subgraph(ids);
+    const wirePreview = (envelope: WireEnvelope, budget?: { items: number; characters: number }) => {
+      const preview = previewRows(envelope.rows, budget);
+      return { ...envelope, rows: preview.rows, preview: {
+        total_rows: envelope.preview?.total_rows ?? preview.total,
+        rows_returned: preview.rows.length,
+        rows_truncated: Boolean(envelope.preview?.rows_truncated || preview.rowsTruncated),
+        values_truncated: Boolean(envelope.preview?.values_truncated || preview.valuesTruncated),
+      } };
+    };
+    const traceBudget = { items: 10_000, characters: 100_000 };
+    const trace = this.trace.map(operation => {
+      const parameters = previewRows([operation.params], traceBudget, 1);
+      return { query: operation.query.slice(0, 5000), query_truncated: operation.query.length > 5000,
+        params: parameters.rows[0] ?? {}, params_truncated: parameters.valuesTruncated || !parameters.rows.length,
+        envelope: wirePreview(operation.envelope, traceBudget) };
+    });
     return {
       ...result,
-      query: primary.query, params: primary.params, envelope: primary.envelope, plan,
+      query: primary.query, params: primary.params, envelope: wirePreview(primary.envelope), plan,
       plan_error: planError,
       engine_elapsed_ms: Number(this.elapsed.toFixed(4)),
       wall_elapsed_ms: Number((performance.now() - this.started).toFixed(3)),
-      subgraph, trace: this.trace.slice(),
+      subgraph, trace,
     };
   }
 
@@ -264,14 +326,16 @@ export class Engine {
         this.execute(candidate, query, params, true, false);
       write('CREATE CONSTRAINT entity_id_key FOR (n:Entity) REQUIRE n.id IS KEY');
       const labels = new Map<string, GraphNode[]>();
+      const nativeIds = new Map<string, unknown>();
       for (const node of seed.nodes) {
         const group = labels.get(node.label) ?? [];
         group.push(node); labels.set(node.label, group);
       }
       for (const [label, nodes] of [...labels].sort((a, b) => compare(a[0], b[0]))) {
         for (let start = 0; start < nodes.length; start += 100) {
-          write(`UNWIND $rows AS row CREATE (n:Entity:${label}) SET n = row.properties SET n.id = row.id`,
+          const created = write(`UNWIND $rows AS row CREATE (n:Entity:${label}) SET n = row.properties SET n.id = row.id RETURN n.id AS portable,id(n) AS native`,
             { rows: nodes.slice(start, start + 100) });
+          for (const row of created.envelope.rows) nativeIds.set(row.portable, row.native);
         }
       }
       const relations = new Map<string, GraphEdge[]>();
@@ -281,8 +345,9 @@ export class Engine {
       }
       for (const [type, edges] of [...relations].sort((a, b) => compare(a[0], b[0]))) {
         for (let start = 0; start < edges.length; start += 100) {
-          write('UNWIND $rows AS row MATCH (s:Entity {id:row.source}), (t:Entity {id:row.target}) '
-            + `CREATE (s)-[r:${type}]->(t) SET r = row.properties`, { rows: edges.slice(start, start + 100) });
+          write('UNWIND $rows AS row MATCH (s),(t) WHERE id(s)=row.source AND id(t)=row.target '
+            + `CREATE (s)-[r:${type}]->(t) SET r = row.properties`, { rows: edges.slice(start, start + 100)
+              .map(edge => ({source:nativeIds.get(edge.source),target:nativeIds.get(edge.target),properties:edge.properties})) });
         }
       }
       write('CREATE (:BlastRadiusSnapshot {id:"snapshot",schema_version:1,metadata:$metadata,warnings:$warnings})',
@@ -376,6 +441,8 @@ export class Engine {
     const names = new Map<string, string>();
     const anchors = new Set<string>();
     const seeds = new Map<string, Record<string, any>[]>();
+    const terminalDeclarations = new Set<string>();
+    const propagatingSeeds = new Set<string>();
     const choose = (map: Map<string, Record<string, any>[]>, id: string, path: Record<string, any>[]) => {
       if (!map.has(id) || canonical(path) < canonical(map.get(id))) map.set(id, path);
     };
@@ -401,7 +468,12 @@ export class Engine {
           + 'RETURN f.id AS id,f.path AS path,type(r) AS type,properties(r) AS evidence ORDER BY f.id,type(r)',
           { id: root.id }).envelope.rows;
         else throw new Error(`Impact is unsupported for this entity type: ${root.id}`);
+        const declarations = new Set(rows.filter(row => row.type === 'DECLARES_CONTRACT'
+          && /\.(proto|sql)$/i.test(row.path)).map(row => row.id));
         for (const row of rows.sort((a, b) => compare(canonical(a), canonical(b)))) {
+          if ((labels.includes('Contract') && declarations.has(row.id))
+            || (labels.includes('EnvVar') && root.properties.service && row.type === 'DECLARES_ENV')) terminalDeclarations.add(row.id);
+          else propagatingSeeds.add(row.id);
           choose(seeds, row.id, [{ ...row.evidence,
             source: labels.includes('Service') ? root.id : row.id,
             target: labels.includes('Service') ? row.id : root.id, type: row.type }]);
@@ -413,7 +485,8 @@ export class Engine {
     let truncated = false;
     let primary = this.trace.at(-1)!;
     for (let depth = 0; depth < hops; depth++) {
-      const frontier = [...paths].filter(([, path]) => path.length === depth).map(([id]) => id).sort(compare);
+      const frontier = [...paths].filter(([id, path]) => path.length === depth
+        && (!terminalDeclarations.has(id) || propagatingSeeds.has(id) || anchors.has(id))).map(([id]) => id).sort(compare);
       const candidates = depth === 0 ? new Map(seeds) : new Map<string, Record<string, any>[]>();
       if (frontier.length) {
         const outgoing = direction === 'upstream';
@@ -665,7 +738,12 @@ export class Engine {
         else for (const child of Object.values(value)) visit(child, depth + 1);
       } else if (typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_]*:.+/.test(value)) ids.push(value);
     };
-    for (const row of primary.envelope.rows) visit(row);
+    const preview = previewRows(primary.envelope.rows);
+    // The trace shares this QueryTrace object, so it cannot retain a second,
+    // unbounded copy of the rows behind the collapsed inspector section.
+    primary.envelope = { ...primary.envelope, rows: preview.rows,
+      preview: { total_rows: preview.total, rows_truncated: preview.rowsTruncated, values_truncated: preview.valuesTruncated } };
+    for (const row of preview.rows) visit(row);
     const graph = this.subgraph(ids);
     for (const node of graph.nodes) foundNodes.set(node.id, node);
     const keptNodes = [...foundNodes.values()].slice(0, MAX_DISPLAY_NODES);
@@ -678,7 +756,10 @@ export class Engine {
       });
     }
     const uniqueEdges = [...new Map(edges.map((edge) => [canonical(edge), edge])).values()];
-    return this.finish({ warnings: primary.envelope.error ? [primary.envelope.error] : [] }, primary, [], {
+    const warnings = primary.envelope.error ? [primary.envelope.error] : [];
+    if (preview.rowsTruncated || preview.valuesTruncated) warnings.push('Custom query preview is bounded. Add LIMIT or aggregate results to inspect a smaller response.');
+    return this.finish({ warnings, rows_total: preview.total, rows_returned: preview.rows.length,
+      rows_truncated: preview.rowsTruncated, values_truncated: preview.valuesTruncated }, primary, [], {
       nodes: keptNodes, edges: uniqueEdges.slice(0, MAX_DISPLAY_EDGES),
       truncated: graph.truncated || foundNodes.size > keptNodes.length || uniqueEdges.length > MAX_DISPLAY_EDGES,
     });

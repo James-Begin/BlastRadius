@@ -65,6 +65,21 @@ def test_unrelated_native_store_is_preserved(tmp_path: Path) -> None:
         }
 
 
+def test_reindex_validates_the_snapshot_without_materializing_the_old_graph(tmp_path, monkeypatch):
+    graph = Graph()
+    file(graph, "before.py")
+    database = save(graph, tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "blastradius.store.read_graph",
+            lambda *_: pytest.fail("Reindex must not load the old repository into memory"),
+        )
+        replacement = Graph()
+        file(replacement, "after.py")
+        write_graph(replacement, database)
+    assert read_graph(database).to_dict() == replacement.to_dict()
+
+
 def test_portable_seed_roundtrip_is_deterministic(tmp_path: Path) -> None:
     graph = Graph(metadata={"repository": "demo"}, warnings=["B", "A", "B"])
     second = file(graph, "z.py")
@@ -388,6 +403,10 @@ def test_native_write_failure_keeps_previous_snapshot_and_cleans_temporary_file(
     database = save(graph, tmp_path)
     before = database.read_bytes()
     native_connect = relate.connect
+    # Fail only after several temporary-store batches have already committed.
+    for index in range(1200):
+        node = file(graph, f"pkg/{index}.py")
+        graph.add_edge(node, "DEPENDS_ON", "File:a.py", kind="import", line=index + 1)
 
     class FailingConnection:
         def __init__(self, *args, **kwargs):
@@ -399,6 +418,9 @@ def test_native_write_failure_keeps_previous_snapshot_and_cleans_temporary_file(
 
         def __exit__(self, *args):
             return self.inner.__exit__(*args)
+
+        def commit(self):
+            return self.inner.commit()
 
         @property
         def autocommit(self):
@@ -418,6 +440,24 @@ def test_native_write_failure_keeps_previous_snapshot_and_cleans_temporary_file(
         write_graph(graph, database)
     assert database.read_bytes() == before
     assert list(tmp_path.glob(".blastradius-*")) == []
+
+
+def test_batched_native_ids_and_paginated_reads_preserve_every_endpoint(tmp_path):
+    graph = Graph()
+    for index in range(1500):
+        file(graph, f"pkg/{index}.py")
+    for index in range(1500):
+        for offset in (1, 17, 41, 71):
+            graph.add_edge(
+                f"File:pkg/{index}.py",
+                "DEPENDS_ON",
+                f"File:pkg/{(index + offset) % 1500}.py",
+                kind="import",
+                line=index + 1,
+            )
+    database = tmp_path / "paged.rl"
+    write_graph(graph, database)
+    assert read_graph(database).to_dict() == graph.to_dict()
 
 
 def test_seed_replace_failure_keeps_previous_export(tmp_path: Path, monkeypatch) -> None:

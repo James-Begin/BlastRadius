@@ -251,6 +251,7 @@ export default function App() {
   const [diffFilter, setDiffFilter] = useState("");
   const [infoOpen, setInfoOpen] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [size, setSize] = useState({ width: 600, height: 600 });
   const [reducedMotion, setReducedMotion] = useState(false);
   const client = useRef<StudioClient | null>(null);
@@ -335,6 +336,8 @@ export default function App() {
   );
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setError("");
     fetch(new URL("seeds/catalog.json", document.baseURI))
       .then((response) => {
         if (!response.ok)
@@ -342,6 +345,10 @@ export default function App() {
         return response.json();
       })
       .then((items: Catalog[]) => {
+        if (!Array.isArray(items) || !items.length)
+          throw new Error(
+            "The demo catalog is empty or invalid. Retry loading it.",
+          );
         if (!cancelled) {
           setCatalog(items);
           if (items[0]) void loadRepo(items[0]);
@@ -356,7 +363,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [loadRepo]);
+  }, [loadRepo, catalogAttempt]);
   useEffect(() => {
     const observer = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
@@ -393,6 +400,11 @@ export default function App() {
     else if (searchWasOpen.current) searchButton.current?.focus();
     searchWasOpen.current = searchOpen;
   }, [searchOpen]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 8000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   useEffect(() => {
     if (!seed || loading || !selected || mode === "pr") return;
     let live = true;
@@ -1138,7 +1150,9 @@ export default function App() {
                   <button
                     onClick={() => {
                       setError("");
-                      if (!seed && currentRepo) void loadRepo(currentRepo);
+                      if (!seed && !currentRepo)
+                        setCatalogAttempt((value) => value + 1);
+                      else if (!seed && currentRepo) void loadRepo(currentRepo);
                       else setRetry((value) => value + 1);
                     }}
                   >
@@ -1247,6 +1261,12 @@ export default function App() {
             </div>
             <h2 title={selected}>{display(entity) || "Select an entity"}</h2>
             <p className="entity-path">{entity?.properties.file || selected}</p>
+            {entity?.properties.database_services && (
+              <p className="coverage-note">
+                Database scope:{" "}
+                {entity.properties.database_services.join(" / ")}
+              </p>
+            )}
             {sourceUrl && (
               <a
                 className="source-link"
@@ -1335,6 +1355,18 @@ export default function App() {
             ))}
           </div>
           <div className="inspector-content">
+            {visibleResult?.truncated && (
+              <p className="coverage-note" role="status">
+                Impact results reached the browser limit and are partial. Narrow
+                the selection or use the native CLI for a larger result bound.
+              </p>
+            )}
+            {visibleResult?.subgraph?.truncated && (
+              <p className="coverage-note" role="status">
+                Canvas preview limited to 100 entities and 800 relationships.
+                The evidence list may contain more results.
+              </p>
+            )}
             {activeTab === "evidence" && (
               <>
                 {mode === "cves" ? (
@@ -1770,6 +1802,19 @@ export default function App() {
                 {customResult && (
                   <>
                     <h3>Query rows</h3>
+                    <p className="coverage-note" role="status">
+                      {customResult.rows_returned ??
+                        customResult.envelope?.rows?.length ??
+                        0}{" "}
+                      of{" "}
+                      {customResult.rows_total ??
+                        customResult.envelope?.rows?.length ??
+                        0}{" "}
+                      rows shown.
+                      {(customResult.rows_truncated ||
+                        customResult.values_truncated) &&
+                        " Preview limited to protect browser responsiveness; use LIMIT or an aggregate for a smaller result. Nested values and long strings may be shortened."}
+                    </p>
                     <pre className="result-table">
                       {JSON.stringify(
                         customResult.envelope?.rows || customResult.rows || [],
@@ -1930,7 +1975,12 @@ export default function App() {
                 event.preventDefault();
                 setSearchCursor((value) => Math.max(0, value - 1));
               }
-              if (event.key === "Enter" && searchResults[searchCursor]) {
+              if (
+                event.key === "Enter" &&
+                event.target === searchInput.current &&
+                searchResults[searchCursor]
+              ) {
+                event.preventDefault();
                 choose(searchResults[searchCursor].id);
                 closeSearch();
               }

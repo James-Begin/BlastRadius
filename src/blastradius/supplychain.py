@@ -951,6 +951,23 @@ def scan_osv(
         )
 
 
+def triage_database(database: Path) -> dict:
+    """Avoid loading a large repository when the saved scan has no advisory nodes."""
+    import relate
+
+    from .store import read_graph, read_snapshot_info
+
+    info = read_snapshot_info(database)
+    with relate.connect(str(database), read_only=True) as connection:
+        count = connection.execute("MATCH(v:Vulnerability) RETURN count(v) AS n").single()["n"]
+    graph = (
+        read_graph(database)
+        if count
+        else Graph(metadata=info["metadata"], warnings=info["warnings"])
+    )
+    return triage_cves(graph)
+
+
 def triage_cves(graph: Graph) -> dict:
     """Return observed static exposure paths, without claiming exploitability or safety."""
     adjacency: dict[str, list[tuple[str, dict]]] = defaultdict(list)

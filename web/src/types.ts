@@ -28,6 +28,7 @@ export interface Subgraph {
 }
 
 export interface WireEnvelope {
+  preview?: { total_rows?: number; rows_returned?: number; rows_truncated?: boolean; values_truncated?: boolean };
   columns: string[];
   rows: Record<string, any>[];
   stats: Record<string, number>;
