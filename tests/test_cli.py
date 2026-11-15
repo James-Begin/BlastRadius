@@ -74,7 +74,8 @@ def test_index_impact_search_and_export_end_to_end(project: Path, tmp_path: Path
 
     assert main(["search", "CHECKOUT_ENABLED", "--db", str(database), "--json"]) == 0
     matches = json.loads(capsys.readouterr().out)["matches"]
-    assert [match["id"] for match in matches] == ["EnvVar:CHECKOUT_ENABLED"]
+    assert matches[0]["id"] == "EnvVar:CHECKOUT_ENABLED"
+    assert any(reason["kind"] == "exact" for reason in matches[0]["reasons"])
 
     exported = tmp_path / "export.seed.json"
     assert main(["export", str(exported), "--db", str(database)]) == 0

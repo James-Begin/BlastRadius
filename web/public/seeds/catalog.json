@@ -1,0 +1,85 @@
+[
+  {
+    "id": "llm-graph-builder",
+    "repository": "neo4j-labs/llm-graph-builder",
+    "revision": "a728de68d8c75720081816d47b5900a84d93fdcf",
+    "env": "TRACK_USER_USAGE",
+    "description": "FastAPI, React and scheduled token-reset jobs",
+    "path": "seeds/llm-graph-builder.seed.json",
+    "nodes": 1158,
+    "edges": 3893,
+    "bytes": 1926350,
+    "native_bytes": 23814144,
+    "source_url": "https://github.com/neo4j-labs/llm-graph-builder",
+    "labels": {
+      "Endpoint": 67,
+      "EnvVar": 162,
+      "File": 279,
+      "Package": 111,
+      "Service": 2,
+      "Symbol": 512,
+      "Vulnerability": 25
+    },
+    "advisories": {
+      "reachable": 10,
+      "unknown": 15,
+      "not_observed": 0
+    }
+  },
+  {
+    "id": "opentelemetry-demo",
+    "repository": "open-telemetry/opentelemetry-demo",
+    "revision": "b825c7c257268081dcfeff52d0f053fce1ef2561",
+    "env": "OTEL_SERVICE_NAME",
+    "description": "Polyglot services and shared Protobuf contracts",
+    "path": "seeds/opentelemetry-demo.seed.json",
+    "nodes": 1132,
+    "edges": 2110,
+    "bytes": 1190057,
+    "native_bytes": 45195264,
+    "source_url": "https://github.com/open-telemetry/opentelemetry-demo",
+    "labels": {
+      "Contract": 58,
+      "Endpoint": 20,
+      "EnvVar": 226,
+      "File": 589,
+      "Package": 129,
+      "Service": 42,
+      "Symbol": 63,
+      "Vulnerability": 5
+    },
+    "advisories": {
+      "reachable": 0,
+      "unknown": 14,
+      "not_observed": 0
+    }
+  },
+  {
+    "id": "fastapi-fullstack",
+    "repository": "fastapi/full-stack-fastapi-template",
+    "revision": "aabb90126964a164e02aff39e7c385bb0598236d",
+    "env": "POSTGRES_SERVER",
+    "description": "SQLModel, Alembic migrations and a typed web client",
+    "path": "seeds/fastapi-fullstack.seed.json",
+    "nodes": 1170,
+    "edges": 2547,
+    "bytes": 1356420,
+    "native_bytes": 17420288,
+    "source_url": "https://github.com/fastapi/full-stack-fastapi-template",
+    "labels": {
+      "Contract": 2,
+      "Endpoint": 23,
+      "EnvVar": 71,
+      "File": 238,
+      "Package": 133,
+      "Service": 14,
+      "Symbol": 688,
+      "Vulnerability": 1
+    },
+    "advisories": {
+      "reachable": 0,
+      "unknown": 1,
+      "not_observed": 0
+    }
+  }
+]

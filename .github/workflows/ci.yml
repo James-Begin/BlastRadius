@@ -20,8 +20,8 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen --python ${{ matrix.python }}
-      - run: uv run --python ${{ matrix.python }} ruff check src tests
-      - run: uv run --python ${{ matrix.python }} ruff format --check src tests
+      - run: uv run --python ${{ matrix.python }} ruff check src tests scripts
+      - run: uv run --python ${{ matrix.python }} ruff format --check src tests scripts
       - run: uv run --python ${{ matrix.python }} pytest -q
 
   package:
@@ -45,7 +45,50 @@ jobs:
           "$package_bin" index "$package_repo/examples/checkout" --no-history \
             --db project.rl --seed project.seed.json
           "$package_bin" impact api/pricing.py --db project.rl --hops 3
-          "$package_bin" impact CHECKOUT_ENABLED --db project.rl
+          "$package_bin" impact EnvVar:CHECKOUT_ENABLED --db project.rl
           "$package_bin" search checkout --db project.rl
           "$package_bin" export export.seed.json --db project.rl
           cmp project.seed.json export.seed.json
+
+  native-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --python 3.12
+      - run: uv run python extension/install-relate.py --destination .tools
+      - name: Install the signed first-party Git extension
+        env:
+          XDG_CONFIG_HOME: ${{ github.workspace }}/.tools/config
+          DO_NOT_TRACK: "1"
+        run: .tools/relate extension install git-to-graph
+      - name: Exercise the real host and first-party composition
+        env:
+          RELATE_BINARY: ${{ github.workspace }}/.tools/relate
+          RELATE_FIRST_PARTY_CONFIG: ${{ github.workspace }}/.tools/config
+          DO_NOT_TRACK: "1"
+        run: uv run pytest tests/test_extension.py tests/test_mcp.py -q
+
+  studio:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --python 3.12
+        working-directory: .
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run build

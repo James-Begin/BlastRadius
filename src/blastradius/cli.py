@@ -13,8 +13,6 @@ from pathlib import Path
 import relate
 
 from . import __version__
-from .history import add_cochange_edges
-from .indexer import index_repository
 from .paths import validate_seed_destination
 from .queries import ImpactAnalyzer
 from .store import export_seed, read_graph, write_graph
@@ -33,6 +31,23 @@ def parser() -> argparse.ArgumentParser:
     index.add_argument("--seed", type=Path, help="Also write a portable JSON graph")
     index.add_argument("--no-history", action="store_true", help="Skip Git co-change analysis")
     index.add_argument("--max-commits", type=int, default=200)
+    index.add_argument(
+        "--scan-osv", action="store_true", help="Fetch live OSV advisories for pinned packages"
+    )
+    index.add_argument(
+        "--embeddings",
+        action="store_true",
+        help="Create local CPU semantic vectors (semantic extra)",
+    )
+    index.add_argument("--max-symbols", type=int, default=2000)
+    index.add_argument("--cache-dir", type=Path, default=Path(".blastradius"))
+    index.add_argument(
+        "--first-party-git",
+        action="store_true",
+        help="Compose Relate's preinstalled git-to-graph extension in a temporary store",
+    )
+    index.add_argument("--relate-binary", default="relate")
+    index.add_argument("--relate-config", type=Path)
     _json_flag(index)
 
     impact = commands.add_parser("impact", help="Explain files potentially affected by an entity")
@@ -44,6 +59,7 @@ def parser() -> argparse.ArgumentParser:
     search = commands.add_parser("search", help="Find indexed entity ids by substring")
     search.add_argument("query")
     search.add_argument("--limit", type=int, default=25)
+    search.add_argument("--no-semantic", action="store_true")
     _database(search)
     _json_flag(search)
 
@@ -57,6 +73,11 @@ def parser() -> argparse.ArgumentParser:
     audit.add_argument("--hops", type=int, default=3)
     _database(audit)
     _json_flag(audit)
+    cves = commands.add_parser(
+        "cves", help="Triage indexed advisories by observed endpoint reachability"
+    )
+    _database(cves)
+    _json_flag(cves)
     return result
 
 
@@ -76,13 +97,31 @@ def _index(args) -> dict:
         raise ValueError("max-commits must be between 1 and 10000")
     if args.seed:
         validate_seed_destination(args.seed, args.db)
-    graph = index_repository(root)
+    from .pipeline import build_graph
+
+    graph = build_graph(
+        root,
+        max_commits=args.max_commits,
+        history=not args.no_history,
+        scan_cves=args.scan_osv,
+        embeddings=args.embeddings,
+        cache_dir=args.cache_dir,
+        max_symbols=args.max_symbols,
+    )
+    if args.first_party_git:
+        from .relate_git import add_first_party_git
+
+        add_first_party_git(
+            graph,
+            root,
+            relate_binary=args.relate_binary,
+            config_home=args.relate_config,
+            max_commits=args.max_commits,
+        )
     graph.metadata.update({"repository": root.name, "blastradius_version": __version__})
     identity = _git_identity(root)
     if identity:
         graph.metadata["git"] = identity
-    if not args.no_history:
-        add_cochange_edges(graph, root, max_commits=args.max_commits)
     write_graph(graph, args.db)
     if args.seed:
         export_seed(graph, args.seed)
@@ -132,13 +171,22 @@ def _git_identity(repository: Path) -> dict | None:
 
 
 def _audit(args) -> dict:
-    if not 1 <= args.hops <= 8:
+    return audit_repository(args.db, args.repository, base=args.base, hops=args.hops)
+
+
+def audit_repository(
+    database: Path, repository: Path, *, base: str = "HEAD", hops: int = 3
+) -> dict:
+    if type(hops) is not int or not isinstance(base, str):
+        raise ValueError("Invalid audit depth or base revision")
+    comparison_base = base
+    if not 1 <= hops <= 8:
         raise ValueError("hops must be between 1 and 8")
-    root = args.repository.resolve()
+    root = repository.resolve()
     top = Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel")).removesuffix("\n")).resolve()
     if top != root:
         raise ValueError("Audit repository must be the Git repository root")
-    base = _git(root, "rev-parse", "--verify", "--end-of-options", f"{args.base}^{{commit}}")
+    base = _git(root, "rev-parse", "--verify", "--end-of-options", f"{comparison_base}^{{commit}}")
     staged_names = _git(
         root,
         "diff",
@@ -160,7 +208,7 @@ def _audit(args) -> dict:
             if name
         }
     )
-    graph = read_graph(args.db)
+    graph = read_graph(database)
     identity = _git_identity(root)
     indexed_identity = graph.metadata.get("git")
     identity_warnings = []
@@ -193,19 +241,21 @@ def _audit(args) -> dict:
     indexed = [f"File:{path}" for path in changed if f"File:{path}" in graph.nodes]
     missing = [path for path in changed if f"File:{path}" not in graph.nodes]
     analysis = (
-        ImpactAnalyzer(args.db).impact(indexed, hops=args.hops)
+        ImpactAnalyzer(database).impact(indexed, hops=hops)
         if indexed
         else {
             "roots": [],
             "affected": [],
             "co_change_warnings": [],
             "suggested_tests": [],
-            "hops": args.hops,
+            "hops": hops,
             "truncated": False,
             "engine_elapsed_ms": 0.0,
         }
     )
-    analysis.update({"changed_files": changed, "unindexed_changes": missing, "base": args.base})
+    analysis.update(
+        {"changed_files": changed, "unindexed_changes": missing, "base": comparison_base}
+    )
     analysis["warnings"] = list(graph.warnings) + identity_warnings
     if missing:
         analysis["warnings"].append(
@@ -263,10 +313,26 @@ def main(argv: list[str] | None = None) -> int:
             result = _audit(args)
         elif args.command == "search":
             read_graph(args.db)  # Validate the snapshot format before querying it.
-            result = ImpactAnalyzer(args.db).search(args.query, limit=args.limit)
+            from .search import search_code_graph
+
+            result = search_code_graph(
+                args.db, args.query, limit=args.limit, semantic=not args.no_semantic
+            )
             if not args.json:
                 for match in result["matches"]:
                     print(match["id"])
+                return 0
+        elif args.command == "cves":
+            from .supplychain import triage_cves
+
+            result = triage_cves(read_graph(args.db))
+            if not args.json:
+                for finding in result["findings"]:
+                    print(
+                        f"{finding['advisory_id']} {finding['package']}@{finding['version']}: "
+                        f"{finding['state']}"
+                    )
+                print(json.dumps(result["counts"]))
                 return 0
         else:
             validate_seed_destination(args.destination, args.db)

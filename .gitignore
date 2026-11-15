@@ -9,3 +9,8 @@ dist/
 .env
 !.env.example
 .DS_Store
+.tools/
+node_modules/
+web/dist/
+*.tsbuildinfo
+.impeccable/review/

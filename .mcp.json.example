@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "blastradius": {
+      "command": "/absolute/path/to/BlastRadius/.venv/bin/python",
+      "args": [
+        "-m",
+        "blastradius.mcp_server",
+        "--db",
+        "/absolute/path/to/repository/.blastradius/project.rl",
+        "--repo",
+        "/absolute/path/to/repository"
+      ]
+    }
+  }
+}
