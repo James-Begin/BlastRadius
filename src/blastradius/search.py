@@ -115,52 +115,53 @@ def search_code_graph(
         raise ValueError("Query must be a string of at most 2000 characters")
     if type(limit) is not int or not 1 <= limit <= 200:
         raise ValueError("limit must be between 1 and 200")
-    from .store import read_metadata
-
-    embedding = read_metadata(database).get("embedding", {})
-    warnings = []
-    explicit_vector = query_vector is not None
-    if query_vector is None and semantic and embedding.get("symbols", 0):
-        cached = embedding.get("query_vectors", {}).get(query)
-        if cached:
-            query_vector = cached
-        else:
-            try:
-                query_vector = [
-                    float(value)
-                    for value in next(
-                        _model(str(cache_dir.resolve()), local_files_only=True).embed([query])
-                    )
-                ]
-            except (ValueError, RuntimeError, OSError, StopIteration, TypeError) as error:
-                warnings.append(
-                    f"Semantic search unavailable: {type(error).__name__}; full-text remains active"
-                )
-    if query_vector is not None:
-        if (
-            not isinstance(query_vector, list)
-            or len(query_vector) != embedding.get("dimensions")
-            or any(
-                type(value) not in {int, float} or not math.isfinite(value)
-                for value in query_vector
-            )
-        ):
-            if explicit_vector:
-                raise ValueError("Query vector must match the indexed embedding dimensions")
-            query_vector = None
-            warnings.append(
-                "Semantic search unavailable: invalid model vector; full-text remains active"
-            )
-    elapsed = 0.0
-    matches: dict[str, dict] = {}
-
-    def absorb(rows, reason: str) -> None:
-        for rank, row in enumerate(rows, 1):
-            item = matches.setdefault(row["id"], {**row, "reasons": [], "score": 0.0})
-            item["score"] += 1.0 / (60 + rank)
-            item["reasons"].append({"kind": reason, "score": row.get("raw_score", 1.0)})
+    from .store import read_snapshot_info
 
     with relate.connect(str(database), read_only=True) as connection:
+        info = read_snapshot_info(connection)
+        embedding = info["metadata"].get("embedding", {})
+        warnings = []
+        explicit_vector = query_vector is not None
+        if query_vector is None and semantic and embedding.get("symbols", 0):
+            cached = embedding.get("query_vectors", {}).get(query)
+            if cached:
+                query_vector = cached
+            else:
+                try:
+                    query_vector = [
+                        float(value)
+                        for value in next(
+                            _model(str(cache_dir.resolve()), local_files_only=True).embed([query])
+                        )
+                    ]
+                except (ValueError, RuntimeError, OSError, StopIteration, TypeError) as error:
+                    warnings.append(
+                        f"Semantic search unavailable: {type(error).__name__}; "
+                        "full-text remains active"
+                    )
+        if query_vector is not None:
+            if (
+                not isinstance(query_vector, list)
+                or len(query_vector) != embedding.get("dimensions")
+                or any(
+                    type(value) not in {int, float} or not math.isfinite(value)
+                    for value in query_vector
+                )
+            ):
+                if explicit_vector:
+                    raise ValueError("Query vector must match the indexed embedding dimensions")
+                query_vector = None
+                warnings.append(
+                    "Semantic search unavailable: invalid model vector; full-text remains active"
+                )
+        elapsed = info["engine_elapsed_ms"]
+        matches: dict[str, dict] = {}
+
+        def absorb(rows, reason: str) -> None:
+            for rank, row in enumerate(rows, 1):
+                item = matches.setdefault(row["id"], {**row, "reasons": [], "score": 0.0})
+                item["score"] += 1.0 / (60 + rank)
+                item["reasons"].append({"kind": reason, "score": row.get("raw_score", 1.0)})
 
         def run(statement: str, params: dict) -> list[dict]:
             nonlocal elapsed
@@ -204,15 +205,15 @@ def search_code_graph(
                 ),
                 "vector",
             )
-    ordered = sorted(
-        matches.values(),
-        key=lambda item: (
-            -int(any(reason["kind"] == "exact" for reason in item["reasons"])),
-            -item["score"],
-            item["id"],
-        ),
-    )[:limit]
-    for item in ordered:
-        item["properties"].pop("embedding", None)
-        item.pop("raw_score", None)
-    return {"matches": ordered, "engine_elapsed_ms": round(elapsed, 4), "warnings": warnings}
+        ordered = sorted(
+            matches.values(),
+            key=lambda item: (
+                -int(any(reason["kind"] == "exact" for reason in item["reasons"])),
+                -item["score"],
+                item["id"],
+            ),
+        )[:limit]
+        for item in ordered:
+            item["properties"].pop("embedding", None)
+            item.pop("raw_score", None)
+        return {"matches": ordered, "engine_elapsed_ms": round(elapsed, 4), "warnings": warnings}

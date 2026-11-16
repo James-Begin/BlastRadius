@@ -8,6 +8,7 @@ import { Worker } from 'node:worker_threads';
 import test from 'node:test';
 import { initSync, RelateDb } from '@relate/relate-wasm';
 import { Engine, EngineTrapError, validateSeed } from '../src/engine.ts';
+import { graphLabel } from '../src/graph-labels.ts';
 
 initSync({ module: readFileSync(fileURLToPath(import.meta.resolve('@relate/relate-wasm/relate_bg.wasm'))) });
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -277,6 +278,58 @@ test('real pipeline preserves five-language contracts, database isolation, migra
   } finally { engine.dispose(); }
 });
 
+test('specific provider roots do not fan out through unrelated boundary declarations', async () => {
+  for (const [label,declares,reads,kind] of [['EnvVar','DECLARES_ENV','READS_ENV','env'],['Endpoint','EXPOSES_ROUTE','CALLS_ROUTE','http'],['Contract','DECLARES_CONTRACT','READS_CONTRACT','contract']]) {
+    const seed = {schema_version:1,metadata:{},warnings:[],nodes:[],edges:[]};
+    for (const path of ['provider.py','a.py','b.py','imports.py']) seed.nodes.push({id:`File:${path}`,label:'File',properties:{path}});
+    for (const name of ['A','B']) {
+      seed.nodes.push({id:`${label}:${name}`,label,properties:{name}});
+      seed.edges.push({source:'File:provider.py',type:declares,target:`${label}:${name}`,properties:{}});
+      seed.edges.push({source:`File:${name.toLowerCase()}.py`,type:reads,target:`${label}:${name}`,properties:{}});
+      seed.edges.push({source:`File:${name.toLowerCase()}.py`,type:'DEPENDS_ON',target:'File:provider.py',properties:{kind}});
+    }
+    seed.edges.push({source:'File:imports.py',type:'DEPENDS_ON',target:'File:provider.py',properties:{kind:'import'}});
+    const entities = [`${label}:A`,'File:provider.py'];
+    const expected = native(seed,entities);
+    const engine = makeEngine();
+    try {
+      await call(engine,'load',{seed});
+      for (const entity of entities) {
+        const result = await call(engine,'impact',{entities:[entity],hops:3});
+        assert.deepEqual(result.affected,expected.impacts[entity].affected);
+        assert.deepEqual(result.params.roots,[entity], 'primary query stays anchored to its roots');
+        assert.ok(result.query.includes('$roots'));
+        const paths = result.affected.map(row=>row.path);
+        assert.equal(paths.includes('b.py'),entity==='File:provider.py');
+        assert.ok(paths.includes('a.py') && paths.includes('imports.py'));
+      }
+    } finally { engine.dispose(); }
+  }
+});
+
+test('canvas file labels preserve complete basenames', () => {
+  for (const name of ['backend/src/auth_middleware.py','src/very/long/directory/name/auth_middleware.py','src/'+ 'x'.repeat(50)+'.py']) {
+    assert.ok(graphLabel(name,true).endsWith(name.split('/').at(-1)));
+  }
+  assert.equal(graphLabel('backend/src/auth_middleware.py',true),'backend/src/auth_middleware.py');
+});
+
+test('compacted shared helpers retain function-scoped environment precision', async () => {
+  const seed = {schema_version:1,metadata:{},warnings:[],nodes:['shared.py','reader.py','auth.py'].map(path=>({id:'File:'+path,label:'File',properties:{path}})),edges:[]};
+  seed.nodes.push({id:'EnvVar:TRACK',label:'EnvVar',properties:{name:'TRACK'}});
+  seed.edges.push({source:'File:shared.py',type:'READS_ENV',target:'EnvVar:TRACK',properties:{reader_symbol:'Symbol:omitted'}});
+  for (const [file,keys] of [['reader.py',['TRACK']],['auth.py',['OTHER']]]) {
+    for (const kind of ['import','call']) seed.edges.push({source:'File:'+file,type:'DEPENDS_ON',target:'File:shared.py',properties:{kind,...(kind==='call'?{env_keys:keys}:{})}});
+  }
+  const expected=native(seed,['EnvVar:TRACK']); const engine=makeEngine();
+  try {
+    await call(engine,'load',{seed});
+    const result=await call(engine,'impact',{entities:['EnvVar:TRACK']});
+    assert.deepEqual(result.affected,expected.impacts['EnvVar:TRACK'].affected);
+    assert.deepEqual(new Set(result.affected.map(row=>row.path)),new Set(['shared.py','reader.py']));
+  } finally {engine.dispose();}
+});
+
 test('large custom results and nested collections have a bounded wire preview and trace', async () => {
   const engine = makeEngine();
   try {
@@ -338,6 +391,13 @@ test('all three committed repositories swap cleanly, run preset vectors and matc
         const actual = await call(engine, 'impact', { entities: [entity] });
         assert.deepEqual(actual.affected, expected.impacts[entity].affected, `${name}: ${entity}`);
         assert.deepEqual(actual.co_change_warnings, expected.impacts[entity].co_change_warnings, name);
+        if (name === 'llm-graph-builder' && entity === 'EnvVar:TRACK_USER_USAGE') {
+          assert.ok(!actual.affected.some(row => row.path === 'backend/src/auth_middleware.py'));
+          assert.ok(actual.affected.some(row => row.path === 'backend/src/shared/common_fn.py'));
+        }
+        if (name === 'llm-graph-builder' && entity === 'Endpoint:GET /document_status/{file_name}') {
+          assert.ok(actual.affected.some(row => row.path === 'frontend/src/services/PollingAPI.ts'));
+        }
         if (name === 'fastapi-fullstack' && entity === 'Contract:sql:item') {
           assert.ok(actual.affected.some(row => row.path === 'backend/app/api/routes/items.py'),
             'SQLModel declarations must continue into API consumers');
@@ -351,8 +411,9 @@ test('all three committed repositories swap cleanly, run preset vectors and matc
       const cves = await call(engine, 'cves');
       assert.deepEqual(cves.findings, expected.cves.findings, name);
       assert.deepEqual(cves.counts, expected.cves.counts, name);
+      assert.ok(cves.query.includes('EXPOSES_ROUTE'), 'CVE primary is the executed entrypoint frontier');
       const ghosts = await call(engine, 'ghosts');
-      assert.ok(Array.isArray(ghosts.pairs));
+      assert.ok(ghosts.pairs.length > 0, `${name}: real history survives compaction`);
     }
   } finally { engine.dispose(); }
 });

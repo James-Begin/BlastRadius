@@ -403,9 +403,7 @@ def test_axios_bindings_and_unknown_base_urls_do_not_false_link(tmp_path):
         ("File:bound.js", "File:server.py"),
         ("File:commonjs.js", "File:server.py"),
     }
-    assert any(
-        "Unresolved axios baseURL/options: external.js:" in warning for warning in graph.warnings
-    )
+    assert any("Unresolved HTTP origin: external.js:" in warning for warning in graph.warnings)
 
 
 def test_invalid_ignore_rules_skip_subtree_without_exporting_its_keys(tmp_path):

@@ -1,0 +1,65 @@
+[
+  {
+    "check": "desktop rail",
+    "viewport": "1440x900",
+    "controlsBottom": 855,
+    "footerTop": 873,
+    "overflow": false
+  },
+  {
+    "check": "LLM environment",
+    "affected": 40,
+    "authMiddlewareExcluded": true
+  },
+  {
+    "check": "LLM document route",
+    "affected": 5,
+    "pollingClientLinked": true
+  },
+  {
+    "check": "OTel ghost",
+    "pairsForSelectedFile": 4
+  },
+  {
+    "check": "OTel service ownership",
+    "adFiles": 13,
+    "checkoutFiles": 15,
+    "frontendFiles": 127
+  },
+  {
+    "check": "FastAPI settings",
+    "affected": 27,
+    "depsParsed": true,
+    "sdkLinked": true
+  },
+  {
+    "check": "FastAPI CVE",
+    "reachable": 1,
+    "unknown": 0,
+    "primary": "EXPOSES_ROUTE",
+    "explain": true
+  },
+  {
+    "check": "canvas pill hitbox",
+    "clickedLabelRightEdge": true,
+    "selected": "frontend/src/services/PollingAPI.ts"
+  },
+  {
+    "check": "canvas dot hitbox",
+    "selected": "frontend/src/components/Content.tsx"
+  },
+  {
+    "check": "320px responsive drawers",
+    "overflow": false,
+    "inspectorWidth": 304
+  },
+  {
+    "check": "fresh VS Code browser slice",
+    "nodes": 15000,
+    "edges": 10038,
+    "affected": 500,
+    "tests": 121,
+    "partial": true,
+    "subsequentCount": 15000
+  }
+]

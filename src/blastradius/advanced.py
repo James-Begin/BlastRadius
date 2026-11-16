@@ -12,7 +12,7 @@ import hashlib
 import posixpath
 import re
 import stat
-from collections import defaultdict
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -30,8 +30,11 @@ from .indexer import (
     _dotted,
     _Import,
     _literal,
+    _normalize_route_path,
     _resolve_js,
     _resolve_python,
+    _ts_http_clients,
+    _ts_http_routes,
     _ts_string,
     _ts_text,
     _yaml_value,
@@ -114,6 +117,7 @@ class _Context:
         evidence: str,
         resolution: str = "static",
         confidence: str = "static",
+        target_symbol: str | None = None,
     ) -> None:
         if consumer != provider:
             self.graph.add_edge(
@@ -127,6 +131,7 @@ class _Context:
                 resolution=resolution,
                 confidence=confidence,
                 extractor="advanced",
+                **({"target_symbol": target_symbol} if target_symbol else {}),
             )
 
     def usage(
@@ -139,12 +144,15 @@ class _Context:
         symbol: _Symbol | None = None,
         confidence: str = "static",
         schema_change: bool = False,
+        resolution: str | None = None,
     ) -> None:
         properties = dict(
             file=file, line=line, evidence=evidence, confidence=confidence, extractor="advanced"
         )
         if schema_change:
             properties["schema_change"] = True
+        if resolution:
+            properties["resolution"] = resolution
         self.graph.add_edge(f"File:{file}", relation, contract, **properties)
         owner = symbol or self.line_symbol(file, line)
         if owner:
@@ -490,7 +498,15 @@ def _calls(ctx: _Context) -> None:
                 resolution="static-symbol",
                 confidence="static",
             )
-            ctx.dependency(file, target.file, "call", line, f"calls {target.name}", "static-symbol")
+            ctx.dependency(
+                file,
+                target.file,
+                "call",
+                line,
+                f"calls {target.name}",
+                "static-symbol",
+                target_symbol=target.id,
+            )
 
     for file, tree in ctx.py.items():
         for node in ast.walk(tree):
@@ -613,8 +629,34 @@ def _services(ctx: _Context) -> None:
                 context = "."
             relative = _relative(file, context)
             if relative is not None:
-                contexts.append((service, relative))
                 ctx.graph.nodes[service].properties["context"] = relative
+                ownership = relative
+                dockerfile = (
+                    _scalar(_yaml_value(build, "dockerfile"))
+                    if isinstance(build, MappingNode)
+                    else None
+                )
+                if dockerfile and (
+                    variable := re.fullmatch(r"\$\{([A-Za-z_]\w*)(?::-(.*))?\}", dockerfile)
+                ):
+                    dotenv = ctx.sources.get(posixpath.join(posixpath.dirname(file), ".env"), "")
+                    configured = re.search(
+                        rf"(?m)^\s*(?:export\s+)?{re.escape(variable[1])}\s*=\s*(.*?)\s*$", dotenv
+                    )
+                    dockerfile = configured[1].strip("\"'") if configured else variable[2]
+                docker_path = (
+                    posixpath.normpath(posixpath.join(relative, dockerfile)) if dockerfile else ""
+                )
+                directory = posixpath.dirname(docker_path)
+                if (
+                    relative == "."
+                    and docker_path in ctx.sources
+                    and directory
+                    not in {"", ".", "docker", "deploy", "deployment", "infra", ".devcontainer"}
+                ):
+                    ownership = directory
+                contexts.append((service, ownership))
+                ctx.graph.nodes[service].properties["ownership_prefix"] = ownership
             for env_name, line in _env_keys(_yaml_value(config, "environment")):
                 env = ctx.graph.add_node(
                     "EnvVar", f"{key}:{env_name}", name=env_name, service=service, scope=key
@@ -657,7 +699,10 @@ def _services(ctx: _Context) -> None:
         ctx.owners[file].add(service)
     ambiguous_groups: dict[tuple[str, ...], int] = defaultdict(int)
     for file, services in sorted(ctx.owners.items()):
-        ambiguous = len(services) > 1
+        manifests = Counter(
+            ctx.graph.nodes[service].properties["compose_file"] for service in services
+        )
+        ambiguous = any(count > 1 for count in manifests.values())
         if ambiguous:
             ambiguous_groups[tuple(sorted(services))] += 1
         for service in sorted(services):
@@ -709,6 +754,161 @@ def _remove_projection(ctx: _Context, kinds: set[str]) -> None:
         ctx.graph.add_edge(edge.source, edge.type, edge.target, **edge.properties)
 
 
+def _env_wrappers_and_settings(ctx: _Context) -> None:
+    wrappers = set()
+    for file, tree in ctx.py.items():
+        os_names = {
+            a.asname or a.name
+            for n in tree.body
+            if isinstance(n, ast.Import)
+            for a in n.names
+            if a.name == "os"
+        }
+        getters = {f"{name}.getenv" for name in os_names}
+        objects = {f"{name}.environ" for name in os_names}
+        settings, modules = set(), set()
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom):
+                if node.module == "os":
+                    getters.update(a.asname or a.name for a in node.names if a.name == "getenv")
+                    objects.update(a.asname or a.name for a in node.names if a.name == "environ")
+                if node.module in {"pydantic_settings", "pydantic"}:
+                    settings.update(
+                        a.asname or a.name for a in node.names if a.name == "BaseSettings"
+                    )
+            if isinstance(node, ast.Import):
+                modules.update(
+                    a.asname or a.name
+                    for a in node.names
+                    if a.name in {"pydantic_settings", "pydantic"}
+                )
+        getters.update(f"{name}.get" for name in objects)
+        for symbol in ctx.symbols_by_file[file].values():
+            function = symbol.node
+            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            arguments = [*function.args.posonlyargs, *function.args.args]
+            if not arguments:
+                continue
+            first = arguments[0].arg
+            for node in ast.walk(function):
+                key = None
+                if isinstance(node, ast.Call) and _dotted(node.func) in getters and node.args:
+                    key = node.args[0]
+                elif (
+                    isinstance(node, ast.Subscript)
+                    and isinstance(node.ctx, ast.Load)
+                    and _dotted(node.value) in objects
+                ):
+                    key = node.slice
+                if (
+                    isinstance(key, ast.Name)
+                    and key.id == first
+                    and ctx.symbol(file, node) == symbol
+                ):
+                    wrappers.add(symbol.id)
+        settings.update(f"{module}.BaseSettings" for module in modules)
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef) or not any(
+                _dotted(base) in settings
+                and _resolve_symbol(ctx, file, _dotted(base), None) is None
+                for base in node.bases
+            ):
+                continue
+            prefix = ""
+            for item in node.body:
+                if isinstance(item, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "model_config" for t in item.targets
+                ):
+                    options = item.value.keywords if isinstance(item.value, ast.Call) else []
+                    for option in options:
+                        if option.arg == "env_prefix":
+                            prefix = _literal(option.value)
+            if prefix is None:
+                ctx.warn(f"Unresolved Pydantic environment prefix: {file}:{node.lineno}")
+                continue
+            for setting_field in node.body:
+                if (
+                    not isinstance(setting_field, ast.AnnAssign)
+                    or not isinstance(setting_field.target, ast.Name)
+                    or not re.fullmatch(r"[A-Z][A-Z0-9_]*", setting_field.target.id)
+                ):
+                    continue
+                if (
+                    isinstance(setting_field.annotation, ast.Subscript)
+                    and _dotted(setting_field.annotation.value).split(".")[-1] == "ClassVar"
+                ):
+                    continue
+                key = prefix + setting_field.target.id
+                if isinstance(setting_field.value, ast.Call):
+                    aliases = [
+                        kw
+                        for kw in setting_field.value.keywords
+                        if kw.arg in {"validation_alias", "alias"}
+                    ]
+                    if aliases:
+                        key = _literal(aliases[-1].value)
+                if key and ENV_KEY.fullmatch(key):
+                    target = ctx.graph.add_node("EnvVar", key, name=key)
+                    ctx.usage(
+                        file,
+                        setting_field.lineno,
+                        "READS_ENV",
+                        target,
+                        f"Pydantic settings reads environment key {key}",
+                        resolution="pydantic-settings",
+                    )
+    for file, tree in ctx.py.items():
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            key = _literal(node.args[0])
+            if not key or not ENV_KEY.fullmatch(key):
+                continue
+            target = _resolve_symbol(ctx, file, _dotted(node.func), ctx.symbol(file, node))
+            if target and target.id in wrappers:
+                env = ctx.graph.add_node("EnvVar", key, name=key)
+                ctx.usage(
+                    file,
+                    node.lineno,
+                    "READS_ENV",
+                    env,
+                    f"Environment helper reads key {key}",
+                    resolution="env-helper",
+                )
+
+
+def _env_call_scope(ctx: _Context) -> None:
+    # Persist function-level provenance on file evidence so browser compaction
+    # can omit symbols without widening a key into every user of a shared helper.
+    readers = [edge for edge in ctx.graph.edges if edge.type == "READS_ENV"]
+    ctx.graph.remove_edges("READS_ENV")
+    for edge in readers:
+        properties = dict(edge.properties)
+        if edge.source.startswith("File:"):
+            owner = ctx.line_symbol(edge.source[5:], properties.get("line", 0))
+            if owner:
+                properties["reader_symbol"] = owner.id
+                ctx.graph.add_edge(owner.id, edge.type, edge.target, **properties)
+        ctx.graph.add_edge(edge.source, edge.type, edge.target, **properties)
+    keys, callers = defaultdict(set), defaultdict(set)
+    for edge in ctx.graph.edges:
+        if edge.type == "READS_ENV" and edge.source.startswith("Symbol:"):
+            keys[edge.source].add(ctx.graph.nodes[edge.target].properties["name"])
+        elif edge.type == "CALLS":
+            callers[edge.target].add(edge.source)
+    queue = deque(keys)
+    while queue:
+        target = queue.popleft()
+        for caller in callers[target]:
+            if keys[target] - keys[caller]:
+                keys[caller].update(keys[target])
+                queue.append(caller)
+    for edge in ctx.graph.edges:
+        if edge.type == "DEPENDS_ON" and edge.properties.get("target_symbol"):
+            edge.properties["env_keys"] = sorted(keys[edge.properties["target_symbol"]])
+
+
 def _scope_environment(ctx: _Context) -> None:
     declarations: dict[str, list[Edge]] = defaultdict(list)
     readers = []
@@ -749,7 +949,7 @@ def _scope_environment(ctx: _Context) -> None:
         file = edge.source.removeprefix("File:")
         name = ctx.graph.nodes[edge.target].properties["name"]
         services = ctx.owners.get(file, set())
-        if len(services) > 1:
+        if ctx.graph.nodes[edge.source].properties.get("service_scope_ambiguous"):
             continue
         if services:
             for service in sorted(services):
@@ -785,6 +985,56 @@ def _scope_environment(ctx: _Context) -> None:
                     )
 
 
+def _http_clients(ctx: _Context) -> None:
+    descriptors, parsed = {}, {}
+    for file, tree in ctx.ts.items():
+        if "axios" not in ctx.sources[file]:
+            descriptors[file] = {}
+            continue
+        content = ctx.sources[file].encode()
+        nodes = list(_ts_nodes(tree))
+        parsed[file] = (content, nodes)
+        descriptors[file] = _ts_http_clients(content, nodes)
+    for file, tree in ctx.ts.items():
+        clients = dict(descriptors[file])
+        for binding in ctx.bindings[file]:
+            matches = [descriptors.get(target, {}).get(binding.name) for target in binding.files]
+            matches = {value for value in matches if value is not None}
+            if len(matches) == 1:
+                clients[binding.alias] = next(iter(matches))
+            if binding.namespace:
+                for target in binding.files:
+                    for name, descriptor in descriptors.get(target, {}).items():
+                        if name != "default":
+                            clients[f"{binding.alias}.{name}"] = descriptor
+        if not clients:
+            continue
+        content, nodes = (
+            parsed[file] if file in parsed else (ctx.sources[file].encode(), list(_ts_nodes(tree)))
+        )
+        for route in _ts_http_routes(file, content, nodes, clients):
+            key = f"{route.method} {route.origin or ''}{route.path}"
+            properties = {"method": route.method, "path": route.path, "name": key}
+            if route.origin:
+                properties["origin"] = route.origin
+            endpoint = ctx.graph.add_node("Endpoint", key, **properties)
+            ctx.graph.add_edge(
+                f"File:{file}",
+                "CALLS_ROUTE",
+                endpoint,
+                file=file,
+                line=route.line,
+                evidence=key,
+                **(
+                    {"origin_unverified": True, "confidence": "heuristic"}
+                    if route.unverified_origin
+                    else {}
+                ),
+            )
+            if route.unverified_origin:
+                ctx.warn(f"HTTP client origin/options are unverified: {file}:{route.line}")
+
+
 def _scope_http(ctx: _Context) -> None:
     providers: dict[tuple[str, str], list[tuple[str, str, str | None]]] = defaultdict(list)
     calls = []
@@ -803,9 +1053,10 @@ def _scope_http(ctx: _Context) -> None:
             continue
         endpoint.properties["scope"] = "repository-aggregate"
         services = ctx.owners.get(file, set())
-        if not services or len(services) > 1:
-            providers[method, path].append((file, edge.target, None))
-        if len(services) > 1:
+        ambiguous = ctx.graph.nodes[edge.source].properties.get("service_scope_ambiguous")
+        if not services or ambiguous:
+            providers[method, _normalize_route_path(path)].append((file, edge.target, None))
+        if ambiguous:
             continue
         for service in sorted(services):
             key = ctx.service_keys[service]
@@ -821,12 +1072,12 @@ def _scope_http(ctx: _Context) -> None:
             ctx.graph.add_edge(
                 edge.source, "EXPOSES_ROUTE", target, **{**edge.properties, "extractor": "advanced"}
             )
-            providers[method, path].append((file, target, service))
+            providers[method, _normalize_route_path(path)].append((file, target, service))
     for edge in calls:
         file = edge.source.removeprefix("File:")
         endpoint = ctx.graph.nodes[edge.target]
         method, path = endpoint.properties["method"], endpoint.properties["path"]
-        candidates = list(set(providers[method, path]))
+        candidates = list(set(providers[method, _normalize_route_path(path)]))
         origin = endpoint.properties.get("origin")
         resolution, confidence = "method-path", "heuristic"
         if origin:
@@ -889,6 +1140,54 @@ def _scope_http(ctx: _Context) -> None:
                     target,
                     **{**edge.properties, "resolution": resolution, "extractor": "advanced"},
                 )
+            declared = ctx.graph.nodes[target]
+            aggregate = f"Endpoint:{method} {declared.properties['path']}"
+            if aggregate in ctx.graph.nodes and aggregate != edge.target:
+                ctx.graph.add_edge(
+                    edge.source,
+                    "CALLS_ROUTE",
+                    aggregate,
+                    **{**edge.properties, "resolution": resolution, "extractor": "advanced"},
+                )
+
+
+def _configured_prefix(ctx: _Context, file: str, node) -> str | None:
+    literal = _literal(node)
+    if literal is not None:
+        return literal
+    if not isinstance(node, ast.Attribute) or not isinstance(node.value, ast.Name):
+        return None
+    sources = {(file, node.value.id)}
+    for binding in ctx.bindings[file]:
+        if binding.alias == node.value.id and not binding.namespace:
+            sources.update((target, binding.name) for target in binding.files)
+    values = set()
+    for source, name in sources:
+        for assignment in ctx.py.get(source, ast.Module(body=[], type_ignores=[])).body:
+            if (
+                not isinstance(assignment, ast.Assign)
+                or not any(
+                    isinstance(target, ast.Name) and target.id == name
+                    for target in assignment.targets
+                )
+                or not isinstance(assignment.value, ast.Call)
+            ):
+                continue
+            settings = _resolve_symbol(ctx, source, _dotted(assignment.value.func), None)
+            if settings and isinstance(settings.node, ast.ClassDef):
+                for field_node in settings.node.body:
+                    if (
+                        isinstance(field_node, ast.AnnAssign)
+                        and isinstance(field_node.target, ast.Name)
+                        and field_node.target.id == node.attr
+                    ):
+                        value = _literal(field_node.value)
+                        if value is not None and (not value or value.startswith("/")):
+                            values.add(value)
+    if len(values) == 1:
+        ctx.warn(f"Router prefix uses an overridable settings default: {file}:{node.lineno}")
+        return next(iter(values))
+    return None
 
 
 @dataclass(frozen=True)
@@ -928,7 +1227,7 @@ def _mounted_routes(ctx: _Context) -> None:
             prefix_node = next(
                 (k.value for k in call.keywords if k.arg in {"prefix", "url_prefix"}), None
             )
-            prefix = _literal(prefix_node) if prefix_node is not None else ""
+            prefix = _configured_prefix(ctx, file, prefix_node) if prefix_node is not None else ""
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
                 if isinstance(target, ast.Name):
@@ -1029,7 +1328,7 @@ def _mounted_routes(ctx: _Context) -> None:
                 prefix_node = next(
                     (k.value for k in node.keywords if k.arg in {"prefix", "url_prefix"}), None
                 )
-            prefix = _literal(prefix_node) if prefix_node is not None else ""
+            prefix = _configured_prefix(ctx, file, prefix_node) if prefix_node is not None else ""
             # Flask registration overrides a Blueprint default URL prefix.
             override = operation == "register_blueprint" and prefix_node is not None
             mounts[parent].append((child, prefix, override))
@@ -1733,8 +2032,11 @@ def enrich_source_graph(graph: Graph, root: Path) -> None:
     _calls(ctx)
     _services(ctx)
     _mounted_routes(ctx)
+    _http_clients(ctx)
     _remove_projection(ctx, {"env", "http"})
+    _env_wrappers_and_settings(ctx)
     _scope_environment(ctx)
+    _env_call_scope(ctx)
     _scope_http(ctx)
     _route_symbols(ctx)
     _sql_contracts(ctx)

@@ -9,7 +9,7 @@ description = "Evidence-backed cross-boundary repository impact analysis, powere
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-  "relate-db==1.0.1",
+  "relate-db>=1.0.1,<2",
   "PyYAML>=6.0.2,<7",
   "pathspec>=0.12.1,<2",
   "tree-sitter-language-pack>=0.13,<1",

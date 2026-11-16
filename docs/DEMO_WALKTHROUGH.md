@@ -66,7 +66,7 @@ uv run .tools/relate-v1.0.1/relate extension check extension/blast-radius
 ```
 
 Do not spend recording time installing dependencies, downloading a model or scanning
-live advisories. The saved datasets were measured at 1.88 MB, 1.19 MB and 1.67 MB for
+live advisories. The saved datasets were measured at 1.84 MB, 1.67 MB and 1.80 MB for
 the browser; native stores retain the full indexed graph. Show current catalog values
 if the datasets are regenerated.
 

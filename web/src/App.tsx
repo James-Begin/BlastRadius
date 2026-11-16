@@ -1,3 +1,4 @@
+import { graphLabel } from "./graph-labels";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ForceGraph2D, {
   type ForceGraphMethods,
@@ -65,7 +66,14 @@ type Mode = "impact" | "ghost" | "cves" | "pr";
 type Result = Values & {
   subgraph?: { nodes: Entity[]; edges: Edge[]; truncated?: boolean };
 };
-type VisualNode = Entity & { x?: number; y?: number; fx?: number; fy?: number };
+type VisualNode = Entity & {
+  x?: number;
+  y?: number;
+  fx?: number;
+  fy?: number;
+  __hitbox?: [number, number];
+  __dot?: boolean;
+};
 type VisualLink = Omit<Edge, "source" | "target"> & {
   source: string | NodeObject<VisualNode>;
   target: string | NodeObject<VisualNode>;
@@ -618,12 +626,14 @@ export default function App() {
     const color = COLORS[node.label] || "#a5b2c8";
     const chosen = node.id === selected || node.id === hovered;
     const name = display(node);
-    const label =
-      name.length > 29 ? `${name.slice(0, 13)}…${name.slice(-14)}` : name;
+    const label = graphLabel(name, node.label === "File");
     const x = node.x || 0;
     const y = node.y || 0;
     context.font = `500 ${11 / Math.max(scale, 0.65)}px "JetBrains Mono Variable", monospace`;
-    if (scale < 0.65 && !chosen) {
+    node.__dot = scale < 0.65 && !chosen;
+    if (node.__dot) {
+      const radius = 5 / Math.max(scale, 0.4);
+      node.__hitbox = [radius * 2, radius * 2];
       context.beginPath();
       context.arc(x, y, 5 / Math.max(scale, 0.4), 0, Math.PI * 2);
       context.fillStyle = color;
@@ -632,14 +642,12 @@ export default function App() {
     }
     const width = context.measureText(label).width + 31;
     const height = 29;
+    node.__hitbox = [width, height];
     context.beginPath();
     context.roundRect(x - width / 2, y - height / 2, width, height, 6);
     context.fillStyle = chosen ? "#20313d" : "#141c25";
     context.shadowColor = color;
-    context.shadowBlur =
-      node.id === hovered && !reducedMotion
-        ? 5 + Math.sin(Date.now() / 180) * 3
-        : 0;
+    context.shadowBlur = node.id === hovered ? 10 : 0;
     context.fill();
     context.lineWidth = chosen ? 1.8 : 0.8;
     context.strokeStyle = chosen ? "#edf7ff" : `${color}80`;
@@ -659,21 +667,38 @@ export default function App() {
     color: string,
     context: CanvasRenderingContext2D,
   ) => {
-    context.font = "11px monospace";
-    const width = Math.min(29, display(node).length) * 7 + 35;
+    if (!node.__hitbox) return;
+    const [width, height] = node.__hitbox;
     context.fillStyle = color;
-    context.fillRect((node.x || 0) - width / 2, (node.y || 0) - 16, width, 32);
+    if (node.__dot) {
+      context.beginPath();
+      context.arc(node.x || 0, node.y || 0, width / 2, 0, Math.PI * 2);
+      context.fill();
+    } else {
+      context.beginPath();
+      context.roundRect(
+        (node.x || 0) - width / 2,
+        (node.y || 0) - height / 2,
+        width,
+        height,
+        6,
+      );
+      context.fill();
+    }
   };
   const sourceUrl = useMemo(() => {
     if (!entity || !seed) return null;
     const base = seed.metadata.demo?.url;
     const revision = seed.metadata.demo?.revision;
-    const file = entity.properties.file || entity.properties.path;
+    const file =
+      entity.properties.file ||
+      (entity.label === "File" ? entity.properties.path : null);
     if (
       typeof base !== "string" ||
       !base.startsWith("https://github.com/") ||
       !revision ||
-      typeof file !== "string"
+      typeof file !== "string" ||
+      !seed.nodes.some((node) => node.id === `File:${file}`)
     )
       return null;
     return `${base}/blob/${encodeURIComponent(revision)}/${file.split("/").map(encodeURIComponent).join("/")}#L${entity.properties.start_line || 1}`;

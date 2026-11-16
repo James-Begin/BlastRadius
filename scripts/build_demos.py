@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
+import sys
 from collections import Counter, defaultdict, deque
 from copy import deepcopy
 from pathlib import Path
@@ -25,6 +26,7 @@ REPOSITORIES = [
     },
     {
         "id": "opentelemetry-demo",
+        "history_commits": 1000,
         "repository": "open-telemetry/opentelemetry-demo",
         "revision": "b825c7c257268081dcfeff52d0f053fce1ef2561",
         "env": "OTEL_SERVICE_NAME",
@@ -32,9 +34,10 @@ REPOSITORIES = [
     },
     {
         "id": "fastapi-fullstack",
+        "parser_python": "3.14",
         "repository": "fastapi/full-stack-fastapi-template",
         "revision": "aabb90126964a164e02aff39e7c385bb0598236d",
-        "env": "POSTGRES_SERVER",
+        "env": "DATABASE_URL",
         "description": "SQLModel, Alembic migrations and a typed web client",
     },
 ]
@@ -43,6 +46,9 @@ REPOSITORIES = [
 def compact(graph: Graph, max_bytes: int = 2_000_000) -> dict:
     max_bytes -= 2  # Leave room for the final newline and a strict less-than size limit.
     data = deepcopy(graph.to_dict())
+    original_context = [
+        edge for edge in data["edges"] if edge["type"] in {"CO_CHANGED_WITH", "OWNS_FILE"}
+    ]
     # Native stores retain complete provenance and all vectors. Browser seeds retain
     # temporal-edge evidence without hydrating every historical commit/author node.
     data["nodes"] = [node for node in data["nodes"] if node["label"] not in {"Commit", "Author"}]
@@ -202,7 +208,15 @@ def compact(graph: Graph, max_bytes: int = 2_000_000) -> dict:
         unique = {}
         for edge in sorted(data["edges"], key=lambda edge: json.dumps(edge, sort_keys=True)):
             if edge["type"] != "OWNS_FILE":
-                unique.setdefault((edge["source"], edge["type"], edge["target"]), edge)
+                properties = edge["properties"]
+                context = (
+                    (properties.get("kind"), tuple(properties.get("env_keys", [])))
+                    if edge["type"] == "DEPENDS_ON"
+                    else (bool(properties.get("reader_symbol")),)
+                    if edge["type"] == "READS_ENV"
+                    else ()
+                )
+                unique.setdefault((edge["source"], edge["type"], edge["target"], context), edge)
         data["edges"] = list(unique.values())
         coverage.update(
             {
@@ -211,7 +225,9 @@ def compact(graph: Graph, max_bytes: int = 2_000_000) -> dict:
                     "global keys and service-scoped variants of the featured environment key"
                 ),
                 "service_ownership_omitted": True,
-                "parallel_evidence": "one actual native witness per relationship",
+                "parallel_evidence": (
+                    "one actual native witness per relationship and dependency/environment scope"
+                ),
             }
         )
         # Reuse the semantic sample when the curated inventory frees enough room.
@@ -221,6 +237,38 @@ def compact(graph: Graph, max_bytes: int = 2_000_000) -> dict:
             if len(encoded()) > max_bytes - 10_000:
                 by_id[node_id]["properties"].pop("embedding")
                 break
+    # Earlier size reductions may remove history/ownership before inventory
+    # curation frees space. Restore real witnesses rather than leave empty modes.
+    ids = {node["id"] for node in data["nodes"]}
+    present = {(edge["source"], edge["type"], edge["target"]) for edge in data["edges"]}
+    for edge in sorted(
+        original_context,
+        key=lambda edge: (
+            edge["type"] != "CO_CHANGED_WITH",
+            -edge["properties"].get("confidence", 0)
+            if isinstance(edge["properties"].get("confidence"), (float, int))
+            else 0,
+            edge["source"],
+            edge["target"],
+        ),
+    ):
+        key = edge["source"], edge["type"], edge["target"]
+        if edge["source"] not in ids or edge["target"] not in ids or key in present:
+            continue
+        data["edges"].append(edge)
+        if len(encoded()) > max_bytes - 10_000:
+            data["edges"].pop()
+        else:
+            present.add(key)
+    coverage["temporal_edges_retained"] = sum(
+        edge["type"] == "CO_CHANGED_WITH" for edge in data["edges"]
+    )
+    coverage["service_ownership_retained"] = sum(
+        edge["type"] == "OWNS_FILE" for edge in data["edges"]
+    )
+    coverage["service_ownership_omitted"] = coverage["service_ownership_retained"] < sum(
+        edge.type == "OWNS_FILE" for edge in graph.edges
+    )
     final_labels = Counter(node["label"] for node in data["nodes"])
     native_labels = Counter(node.label for node in graph.nodes.values())
     coverage["nodes_omitted"] = {
@@ -245,7 +293,7 @@ def compact(graph: Graph, max_bytes: int = 2_000_000) -> dict:
     if coverage.get("service_ownership_omitted"):
         data["warnings"].append(
             "Browser environment scope: global keys and all service variants of the featured key. "
-            "Service ownership and duplicate relationship witnesses remain in the native store."
+            "Complete service ownership and duplicate witnesses remain in the native store."
         )
     preferred_env = data["metadata"].get("demo", {}).get("env", "")
     data["metadata"]["scenarios"] = scenarios(Graph.from_dict(data), preferred_env)
@@ -299,15 +347,28 @@ def scenarios(graph: Graph, preferred_env: str) -> list[dict]:
 
 
 def main():
+    if sys.version_info < (3, 12):
+        raise SystemExit("Demo rebuilding requires Python 3.12+ to parse upstream syntax")
     parser = argparse.ArgumentParser()
     parser.add_argument("--sources", type=Path, default=ROOT.parent)
     parser.add_argument("--only", choices=[item["id"] for item in REPOSITORIES])
+    parser.add_argument(
+        "--max-commits", type=int, help="Override the per-repository history window"
+    )
     parser.add_argument("--skip-osv", action="store_true")
     parser.add_argument("--skip-embeddings", action="store_true")
     parser.add_argument(
         "--reuse-native", action="store_true", help="Only recompact matching pinned native stores"
     )
     args = parser.parse_args()
+    for item in REPOSITORIES:
+        if not args.only or args.only == item["id"]:
+            minimum = tuple(map(int, item.get("parser_python", "3.12").split(".")))
+            if sys.version_info[:2] < minimum:
+                raise SystemExit(
+                    f"{item['id']} requires Python {item['parser_python']}+ "
+                    "for current source syntax"
+                )
     seeds = ROOT / "web/public/seeds"
     seeds.mkdir(parents=True, exist_ok=True)
     catalog_path = seeds / "catalog.json"
@@ -333,9 +394,25 @@ def main():
             if not args.skip_osv and "osv" not in graph.metadata:
                 raise ValueError(f"Native dataset has no OSV scan: {item['id']}")
         else:
+            history_window = (
+                args.max_commits
+                if args.max_commits is not None
+                else item.get("history_commits", 300)
+            )
+            available = int(
+                subprocess.check_output(
+                    ["git", "-C", str(source), "rev-list", "--count", "--no-merges", "HEAD"],
+                    text=True,
+                )
+            )
+            if available < history_window:
+                raise ValueError(
+                    f"Fetch deeper history for {item['id']}: {available} available; "
+                    f"{history_window} required"
+                )
             graph = build_graph(
                 source,
-                max_commits=50,
+                max_commits=history_window,
                 scan_cves=not args.skip_osv,
                 embeddings=not args.skip_embeddings,
                 cache_dir=ROOT / ".blastradius",

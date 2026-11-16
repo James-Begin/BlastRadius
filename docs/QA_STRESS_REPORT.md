@@ -1,5 +1,9 @@
 # Large-repository and integration QA
 
+This report records the earlier stress-QA baseline. The subsequent uploaded audit
+was implemented and the datasets rebuilt; see [technical bugfix validation](TECHNICAL_BUGFIX_VALIDATION.md)
+for current counts, regression totals and the repeat VS Code measurements.
+
 Observed on macOS ARM64, November 15, 2026. This follows
 [the November 14 platform milestone](PLATFORM_VALIDATION.md). The studio was tested
 on localhost through an actual browser against the production Relate WASM worker.

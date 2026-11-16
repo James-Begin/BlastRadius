@@ -279,7 +279,7 @@ select option {
 .rail {
   background: #11151b;
   border-right: 1px solid var(--line);
-  padding: 26px 17px 14px;
+  padding: 18px 15px 14px;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -296,7 +296,7 @@ select option {
   color: #a5b2c8;
   font-size: 11px;
   line-height: 1.65;
-  margin: 10px 4px 24px;
+  margin: 8px 4px 14px;
   max-width: 180px;
 }
 .scenario-list {
@@ -356,8 +356,8 @@ select option {
 }
 .rail-section {
   border-top: 1px solid var(--line);
-  margin-top: 25px;
-  padding: 22px 4px 0;
+  margin-top: 16px;
+  padding: 14px 4px 0;
 }
 .rail-section h3 {
   display: flex;
@@ -377,7 +377,7 @@ select option {
   gap: 9px;
   font-size: 11px;
   color: #aebed1;
-  min-height: 33px;
+  min-height: 28px;
   cursor: pointer;
 }
 .layer input {
@@ -440,10 +440,11 @@ select option {
 }
 .rail-bottom {
   margin-top: auto;
-  padding-top: 30px;
+  padding-top: 14px;
+  padding-bottom: 4px;
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 10px;
   align-items: flex-start;
 }
 .rail-bottom > a {

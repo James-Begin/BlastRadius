@@ -98,6 +98,7 @@ class _Route:
     line: int
     provider: bool
     origin: str | None = None
+    unverified_origin: bool = False
 
 
 def _ignored(relative: str, is_dir: bool, rules: list) -> bool:
@@ -254,8 +255,14 @@ def _dotted(node) -> str:
     return ""
 
 
+def _normalize_route_path(path: str) -> str:
+    path = path.split("?", 1)[0].split("#", 1)[0]
+    return re.sub(r"(?<=/)(?:\{[^/{}]+\}|:[A-Za-z_]\w*)(?=/|$)", "{param}", path)
+
+
 def _http_path(url: str | None) -> str | None:
-    if not url or "${" in url or "{" in url or "}" in url:
+    url = url.split("?", 1)[0].split("#", 1)[0] if url else None
+    if not url or "${" in url:
         return None
     if not url.startswith(("/", "http://", "https://")):
         return None
@@ -527,6 +534,244 @@ def _ts_env_read(node, content: bytes) -> bool:
     return True
 
 
+def _ts_http_clients(content: bytes, nodes: list) -> dict[str, tuple[str, bool]]:
+    clients = {}
+    for node in nodes:
+        if (
+            node.type != "import_statement"
+            or _ts_string(node.child_by_field_name("source"), content) != "axios"
+        ):
+            continue
+        clause = next(
+            (child for child in node.named_children if child.type == "import_clause"), None
+        )
+        if clause:
+            for child in clause.named_children:
+                if child.type == "identifier":
+                    clients[_ts_text(child, content)] = ("", False)
+                elif child.type == "namespace_import":
+                    for alias in child.named_children:
+                        if alias.type == "identifier":
+                            clients[_ts_text(alias, content)] = ("", False)
+    for node in nodes:
+        if node.type != "variable_declarator":
+            continue
+        name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
+        if not name or name.type != "identifier" or not value or value.type != "call_expression":
+            continue
+        function = _ts_text(value.child_by_field_name("function"), content)
+        arguments = value.child_by_field_name("arguments")
+        args = arguments.named_children if arguments else []
+        if function == "require" and args and _ts_string(args[0], content) == "axios":
+            clients[_ts_text(name, content)] = ("", False)
+        elif function.endswith(".create") and function[:-7] in clients:
+            base, known = _ts_option(args[0] if args else None, "baseURL", content)
+            prefix = _ts_string(base, content) if base else ""
+            clients[_ts_text(name, content)] = (prefix or "", not known or prefix is None)
+    for node in nodes:
+        if node.type == "export_statement":
+            text = _ts_text(node, content)
+            match = re.fullmatch(r"export\s+default\s+([A-Za-z_$][\w$]*)\s*;?", text)
+            if match and match[1] in clients:
+                clients["default"] = clients[match[1]]
+    return clients
+
+
+def _ts_http_url(node, content: bytes) -> tuple[str | None, bool]:
+    literal = _ts_string(node, content)
+    if literal is not None:
+        return literal, False
+    if node is None or node.type != "template_string":
+        return None, False
+    value = _ts_text(node, content)[1:-1]
+    if "\\" in value:
+        return None, False
+    leading = bool(re.match(r"^\$\{[^{}]*\}(?=/)", value))
+    value = re.sub(r"^\$\{[^{}]*\}(?=/)", "", value)
+    value = re.sub(r"(?<=/)\$\{[^{}]*\}(?=/|\?|$)", "{param}", value)
+    return (value, leading) if "${" not in value.split("?", 1)[0] else (None, leading)
+
+
+def _ts_http_routes(file: str, content: bytes, nodes: list, clients: dict) -> list[_Route]:
+    routes = []
+    # Resolve immutable local URL aliases in their lexical scope. A parameter or
+    # mutable declaration shadows an outer constant even when its value is unknown.
+    scope_types = {
+        "program",
+        "statement_block",
+        "for_statement",
+        "for_in_statement",
+        "catch_clause",
+        "function_declaration",
+        "function_expression",
+        "arrow_function",
+        "method_definition",
+    }
+    bindings = {}
+
+    def scope(node):
+        parent = node.parent
+        while parent is not None and parent.type not in scope_types:
+            parent = parent.parent
+        return parent
+
+    def bind(pattern, owner, value=None):
+        if pattern is None or owner is None:
+            return
+        if pattern.type == "identifier":
+            bindings[owner.id, _ts_text(pattern, content)] = value
+        elif pattern.type in {"object_pattern", "array_pattern", "rest_pattern"}:
+            for child in pattern.named_children:
+                bind(child, owner)
+        elif pattern.type in {"pair_pattern", "assignment_pattern"}:
+            bind(pattern.child_by_field_name("value") or pattern.child_by_field_name("left"), owner)
+        elif pattern.type == "shorthand_property_identifier_pattern":
+            bindings[owner.id, _ts_text(pattern, content)] = None
+
+    for declaration in nodes:
+        if declaration.type == "variable_declarator":
+            parent = declaration.parent
+            immutable = parent.type == "lexical_declaration" and parent.children[0].type == "const"
+            bind(
+                declaration.child_by_field_name("name"),
+                scope(declaration),
+                declaration.child_by_field_name("value") if immutable else None,
+            )
+        elif declaration.type in {"required_parameter", "optional_parameter"}:
+            bind(declaration.child_by_field_name("pattern"), scope(declaration))
+        elif declaration.type == "arrow_function":
+            bind(declaration.child_by_field_name("parameter"), declaration)
+        elif declaration.type == "formal_parameters":
+            for parameter in declaration.named_children:
+                if parameter.type not in {"required_parameter", "optional_parameter"}:
+                    bind(parameter, scope(declaration))
+        elif declaration.type == "catch_clause":
+            bind(declaration.child_by_field_name("parameter"), declaration)
+        elif declaration.type in {"function_declaration", "class_declaration"}:
+            bind(declaration.child_by_field_name("name"), scope(declaration))
+
+    def url_value(expression):
+        seen = set()
+        while expression is not None and expression.type == "identifier":
+            name = _ts_text(expression, content)
+            owner = expression.parent
+            while owner is not None and (owner.id, name) not in bindings:
+                owner = owner.parent
+            value = bindings.get((owner.id, name)) if owner is not None else None
+            if value is None or value.id in seen or value.start_byte >= expression.start_byte:
+                return None, False
+            seen.add(value.id)
+            expression = value
+        return _ts_http_url(expression, content)
+
+    generated = any(
+        node.type == "import_statement"
+        and re.search(
+            r"(?:client\.gen|core/request|@hey-api/client)",
+            _ts_string(node.child_by_field_name("source"), content) or "",
+        )
+        for node in nodes
+    )
+    for node in nodes:
+        if node.type != "call_expression":
+            continue
+        function = node.child_by_field_name("function")
+        name = _ts_text(function, content)
+        arguments = node.child_by_field_name("arguments")
+        args = arguments.named_children if arguments else []
+        if not args:
+            continue
+        receiver = _ts_text(function.child_by_field_name("object"), content) if function else ""
+        verb = (
+            _ts_text(function.child_by_field_name("property"), content).upper() if function else ""
+        )
+        method, url, config, unverified = "", None, None, False
+        prefix = ""
+        sdk = generated and bool(re.search(r"\bclient\b", receiver)) and verb in METHODS
+        if name == "fetch":
+            url, unverified = url_value(args[0])
+            config = args[1] if len(args) > 1 else None
+            declared, known = _ts_option(config, "method", content)
+            method = (
+                (_ts_string(declared, content) or "") if declared else "GET" if known else ""
+            ).upper()
+        elif receiver in clients and verb in METHODS:
+            prefix, unverified = clients[receiver]
+            url, dynamic = url_value(args[0])
+            unverified |= dynamic
+            method = verb
+            index = 2 if verb in {"POST", "PUT", "PATCH"} else 1
+            config = args[index] if len(args) > index else None
+        elif (
+            name in clients
+            or receiver in clients
+            and verb == "REQUEST"
+            or name.split(".")[-1] in {"request", "__request"}
+            or sdk
+        ):
+            prefix, unverified = clients.get(name, clients.get(receiver, ("", True)))
+            url, dynamic = url_value(args[0]) if name in clients else (None, False)
+            unverified |= dynamic
+            config = (
+                (args[1] if len(args) > 1 else None)
+                if url
+                else next((arg for arg in args if arg.type == "object"), None)
+            )
+            declared, known = _ts_option(config, "method", content)
+            method = (
+                verb
+                if sdk
+                else (
+                    (_ts_string(declared, content) or "") if declared else "GET" if known else ""
+                ).upper()
+            )
+            if not url:
+                declared, known = _ts_option(config, "url", content)
+                if not known and sdk:
+                    # Generated SDK options are overridable; retain declared
+                    # defaults as explicitly heuristic evidence, not certainty.
+                    declared = next(
+                        (
+                            pair.child_by_field_name("value")
+                            for pair in config.named_children
+                            if pair.type == "pair"
+                            and _ts_text(pair.child_by_field_name("key"), content).strip("\"'")
+                            == "url"
+                        ),
+                        None,
+                    )
+                    unverified = True
+                url, dynamic = url_value(declared) if known or sdk else (None, False)
+                unverified |= dynamic
+        if method not in METHODS or not url:
+            continue
+        if name != "fetch" and not sdk:
+            override, known = _ts_option(config, "baseURL", content)
+            if not known:
+                continue
+            if override is not None:
+                override_prefix = _ts_string(override, content)
+                if override_prefix is None:
+                    continue
+                prefix = override_prefix
+        if prefix and url.startswith("/") and not url.startswith("//"):
+            url = prefix.rstrip("/") + "/" + url.lstrip("/")
+        path = _http_path(url)
+        if path:
+            routes.append(
+                _Route(
+                    file,
+                    method,
+                    path,
+                    node.start_point.row + 1,
+                    False,
+                    _http_origin(url),
+                    unverified,
+                )
+            )
+    return routes
+
+
 def _typescript(graph: Graph, file: str, source: str, imports: list, routes: list) -> None:
     suffix = Path(file).suffix.lower()
     language = (
@@ -620,52 +865,8 @@ def _typescript(graph: Graph, file: str, source: str, imports: list, routes: lis
             module = _ts_string(args[0], content)
             if module:
                 imports.append(_Import(file, module, line))
-        method, url, config = None, None, None
-        if function_name == "fetch" and args:
-            url, method = _ts_string(args[0], content), "GET"
-            config = args[1] if len(args) > 1 else None
-            declared, known = _ts_option(config, "method", content)
-            method = (
-                (_ts_string(declared, content) or "") if declared else "GET" if known else ""
-            ).upper()
-        elif function_name in axios_names and args:
-            url = _ts_string(args[0], content)
-            config = (args[1] if len(args) > 1 else None) if url else args[0]
-            if not url:
-                declared_url, known = _ts_option(config, "url", content)
-                url = _ts_string(declared_url, content) if known else None
-            declared, known = _ts_option(config, "method", content)
-            method = (
-                (_ts_string(declared, content) or "") if declared else "GET" if known else ""
-            ).upper()
-        elif function is not None and function.type == "member_expression":
-            receiver = _ts_text(function.child_by_field_name("object"), content)
-            verb = _ts_text(function.child_by_field_name("property"), content).upper()
-            if receiver in axios_names and args:
-                if verb in METHODS:
-                    method, url = verb, _ts_string(args[0], content)
-                    config_index = 2 if verb in {"POST", "PUT", "PATCH"} else 1
-                    config = args[config_index] if len(args) > config_index else None
-                elif verb == "REQUEST":
-                    config = args[0]
-                    declared_url, known = _ts_option(config, "url", content)
-                    url = _ts_string(declared_url, content) if known else None
-                    declared, known = _ts_option(config, "method", content)
-                    method = (
-                        (_ts_string(declared, content) or "")
-                        if declared
-                        else "GET"
-                        if known
-                        else ""
-                    ).upper()
-        if function_name != "fetch" and method in METHODS and url:
-            base_url, known = _ts_option(config, "baseURL", content)
-            if base_url is not None or not known:
-                graph.warnings.append(f"Unresolved axios baseURL/options: {file}:{line}")
-                continue
-        path = _http_path(url)
-        if method in METHODS and path:
-            routes.append(_Route(file, method, path, line, False, _http_origin(url)))
+
+    routes.extend(_ts_http_routes(file, content, nodes, _ts_http_clients(content, nodes)))
 
 
 def _resolve_python(reference: _Import, sources: dict[str, str]) -> tuple[list[str], bool]:
@@ -798,9 +999,18 @@ def _link(graph: Graph, sources: dict, imports: list[_Import], routes: list[_Rou
             file=route.file,
             line=route.line,
             evidence=key,
+            **(
+                {"origin_unverified": True, "confidence": "heuristic"}
+                if route.unverified_origin
+                else {}
+            ),
         )
+        if route.unverified_origin:
+            graph.warnings.append(
+                f"HTTP client origin/options are unverified: {route.file}:{route.line}"
+            )
         if route.provider and not route.origin:
-            providers[route.method, route.path].add(route.file)
+            providers[route.method, _normalize_route_path(route.path)].add(route.file)
     for (method, path), files in sorted(providers.items()):
         if len(files) > 1:
             graph.add_node("Endpoint", f"{method} {path}", ambiguous=True)
@@ -816,7 +1026,7 @@ def _link(graph: Graph, sources: dict, imports: list[_Import], routes: list[_Rou
                 f"({route.method} {route.origin}{route.path}); no local dependency inferred"
             )
             continue
-        files = providers[route.method, route.path]
+        files = providers[route.method, _normalize_route_path(route.path)]
         if not route.provider and len(files) == 1:
             provider = next(iter(files))
             if provider != route.file:

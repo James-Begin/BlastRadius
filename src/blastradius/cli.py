@@ -331,11 +331,9 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"Warning: {warning}", file=sys.stderr)
                 return 0
         elif args.command == "impact":
-            info = read_snapshot_info(args.db)
             result = ImpactAnalyzer(args.db).impact(
                 args.entity, hops=args.hops, max_results=args.max_results
             )
-            result["warnings"] = info["warnings"]
         elif args.command == "audit":
             result = _audit(args)
         elif args.command == "search":

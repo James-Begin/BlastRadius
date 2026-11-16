@@ -15,11 +15,14 @@ from .graph import SCHEMA_VERSION, Graph
 from .paths import validate_output_path, validate_seed_destination
 
 
-def _snapshot(connection) -> dict:
-    snapshots = connection.execute(
+def _snapshot(connection, elapsed: list | None = None) -> dict:
+    cursor = connection.execute(
         "MATCH (s:BlastRadiusSnapshot {id: 'snapshot'}) RETURN s.schema_version AS version, "
         "s.metadata AS metadata, s.warnings AS warnings"
-    ).fetchall()
+    )
+    snapshots = cursor.fetchall()
+    if elapsed is not None:
+        elapsed.append(cursor.consume().elapsed_ms)
     if (
         len(snapshots) != 1
         or type(snapshots[0]["version"]) is not int
@@ -44,9 +47,16 @@ def _snapshot(connection) -> dict:
 
 
 def read_snapshot_info(database: Path) -> dict:
-    with relate.connect(str(database), read_only=True) as connection:
-        data = _snapshot(connection)
-        return {key: data[key] for key in ("schema_version", "metadata", "warnings")}
+    elapsed = []
+    if hasattr(database, "execute"):
+        data = _snapshot(database, elapsed)
+    else:
+        with relate.connect(str(database), read_only=True) as connection:
+            data = _snapshot(connection, elapsed)
+    return {
+        **{key: data[key] for key in ("schema_version", "metadata", "warnings")},
+        "engine_elapsed_ms": sum(elapsed),
+    }
 
 
 def read_metadata(database: Path) -> dict:

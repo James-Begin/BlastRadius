@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 
 from blastradius.graph import Graph
+from blastradius.queries import ImpactAnalyzer
 from blastradius.store import read_graph
-from blastradius.supplychain import triage_cves
+from blastradius.supplychain import triage_cves, triage_database
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("demo_builder", ROOT / "scripts/build_demos.py")
@@ -107,8 +108,9 @@ def test_browser_is_truthful_native_subset_and_keeps_all_source_files(demo):
 
 
 def test_browser_preserves_advisory_findings_and_actual_evidence_paths(demo):
-    _, record, _, browser, _, native = demo
+    _, record, _, browser, native_path, native = demo
     browser_triage, native_triage = triage_cves(browser), triage_cves(native)
+    assert triage_database(native_path) == native_triage
     assert record["advisories"] == native_triage["counts"] == browser_triage["counts"]
 
     def finding_key(finding):
@@ -165,3 +167,53 @@ def test_compaction_does_not_silently_drop_essential_files_to_meet_arbitrary_lim
     graph.add_node("File", "must-remain.py", path="must-remain.py")
     with pytest.raises(ValueError, match="explicit source scope"):
         BUILDER.compact(graph, max_bytes=30)
+
+
+def test_rebuilt_demos_satisfy_real_source_bugfix_acceptance(demo):
+    item, _, _, browser, native_path, native = demo
+    for graph in (native, browser):
+        counts = Counter(edge.type for edge in graph.edges)
+        assert counts["CO_CHANGED_WITH"] > 0
+        assert counts["CALLS_ROUTE"] > 0
+        if item["id"] == "llm-graph-builder":
+            readers = {
+                edge.source
+                for edge in graph.edges
+                if edge.type == "READS_ENV"
+                and edge.target == "EnvVar:TRACK_USER_USAGE"
+                and edge.source.startswith("File:")
+            }
+            assert readers == {
+                "File:backend/score.py",
+                "File:backend/src/main.py",
+                "File:backend/src/communities.py",
+                "File:backend/src/shared/common_fn.py",
+            }
+            assert any(
+                edge.source == "File:frontend/src/services/PollingAPI.ts"
+                and edge.type == "CALLS_ROUTE"
+                and edge.target == "Endpoint:GET /document_status/{file_name}"
+                for edge in graph.edges
+            )
+        elif item["id"] == "opentelemetry-demo":
+            assert counts["OWNS_FILE"] > 0
+            assert not any("Shared Compose build context" in warning for warning in graph.warnings)
+            assert native.metadata["history"]["commits_scanned"] == 1000
+        else:
+            assert not any("Python syntax error" in warning for warning in graph.warnings)
+            assert any(
+                edge.source == "File:backend/app/core/config.py"
+                and edge.type == "READS_ENV"
+                and edge.target == "EnvVar:DATABASE_URL"
+                for edge in graph.edges
+            )
+            assert any(
+                edge.source == "File:frontend/src/client/sdk.gen.ts"
+                and edge.type == "DEPENDS_ON"
+                and edge.properties.get("kind") == "http"
+                and edge.target.startswith("File:backend/app/api/")
+                for edge in graph.edges
+            )
+    if item["id"] == "llm-graph-builder":
+        affected = ImpactAnalyzer(native_path).impact(["EnvVar:TRACK_USER_USAGE"])["affected"]
+        assert "backend/src/auth_middleware.py" not in {row["path"] for row in affected}

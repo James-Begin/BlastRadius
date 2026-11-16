@@ -1,0 +1,44 @@
+{
+  "installed_module": "site-packages/blastradius/__init__.py",
+  "checks": [
+    {
+      "command": "impact",
+      "ok": true
+    },
+    {
+      "command": "impact",
+      "ok": true
+    },
+    {
+      "command": "search",
+      "ok": true
+    },
+    {
+      "command": "cves",
+      "ok": true
+    },
+    {
+      "tool": "blast_radius",
+      "ok": true
+    },
+    {
+      "tool": "audit_git_diff",
+      "ok": true
+    },
+    {
+      "tool": "triage_cves",
+      "ok": true
+    },
+    {
+      "tool": "search_code_graph",
+      "ok": true
+    }
+  ],
+  "export_identical": true,
+  "read_only_store_unchanged": true,
+  "fastapi_saved_cves": {
+    "not_observed": 0,
+    "reachable": 1,
+    "unknown": 0
+  }
+}

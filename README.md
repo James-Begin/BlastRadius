@@ -9,6 +9,8 @@ The v0.2.0 platform includes package/advisory analysis, local semantic search, t
 pinned real-world datasets and a working React/WASM studio in `web/`. Local backend
 and browser checks are recorded in [platform validation](docs/PLATFORM_VALIDATION.md)
 and the [large-repository and integration QA report](docs/QA_STRESS_REPORT.md).
+The latest [technical bugfix validation](docs/TECHNICAL_BUGFIX_VALIDATION.md) covers
+the uploaded audit plan and rebuilt snapshots.
 Run the [studio locally](#browser-studio-and-development) without a sign-in.
 
 ## First result
@@ -94,7 +96,7 @@ reported; known repository mismatches are rejected.
 | Area | Implemented support |
 | --- | --- |
 | Code | Python AST and JS/TS Tree-sitter symbols/imports; conservative statically resolved call relationships |
-| HTTP and configuration | Static method/path calls, common mounted FastAPI/Flask routes, Compose services, host/prefix evidence, dotenv and environment key scope |
+| HTTP and configuration | Axios instances/imports, parameterized URLs and generated SDK defaults; mounted FastAPI/Flask routes; Compose ownership; dotenv, Python env helpers and Pydantic settings |
 | Contracts | SQL/SQLModel/Alembic table evidence; literal Compose PostgreSQL/MySQL/MariaDB URL scoping; Protobuf generated references in Python, JS/TS, Go, Java and C# |
 | Packages | npm manifests and package-lock v1/v2/v3, pinned requirements, registry packages and dependency edges from `uv.lock` |
 | Advisories | OSV batch lookup plus full records, CVSS 2/3/4, fixed versions and actual endpoint/import/package proof paths |
@@ -132,8 +134,8 @@ instead of choosing a provider silently.
 
 ## How Relate is used
 
-Native analysis uses `relate-db==1.0.1` **in-process**, with one persistent `.rl` file
-per snapshot. This mode gives the CLI and agents a reproducible graph without a
+Native analysis supports `relate-db>=1.0.1,<2` **in-process** (validated with 1.0.1),
+with one persistent `.rl` file per snapshot. This mode gives the CLI and agents a reproducible graph without a
 server. Python creates parameterized Cypher imports, constraints, full-text indexes
 and a vector index when vectors exist; analysis opens read-only connections. See the
 [official Python API](https://relatedb.ai/docs/reference/api/python/).
@@ -149,9 +151,9 @@ Three pinned real-world snapshots are committed:
 
 | Repository | Revision | Native store | Browser seed | Saved advisory findings |
 | --- | --- | ---: | ---: | --- |
-| [LLM Graph Builder](https://github.com/neo4j-labs/llm-graph-builder/tree/a728de68d8c75720081816d47b5900a84d93fdcf) | `a728de6` | 24.29 MB | 1.88 MB | 22 reachable, 3 unknown |
-| [OpenTelemetry demo](https://github.com/open-telemetry/opentelemetry-demo/tree/b825c7c257268081dcfeff52d0f053fce1ef2561) | `b825c7c` | 45.20 MB | 1.19 MB | 14 unknown |
-| [FastAPI full stack](https://github.com/fastapi/full-stack-fastapi-template/tree/aabb90126964a164e02aff39e7c385bb0598236d) | `aabb901` | 18.03 MB | 1.67 MB | 1 unknown |
+| [LLM Graph Builder](https://github.com/neo4j-labs/llm-graph-builder/tree/a728de68d8c75720081816d47b5900a84d93fdcf) | `a728de6` | 25.14 MB | 1.84 MB | 22 reachable, 3 unknown |
+| [OpenTelemetry demo](https://github.com/open-telemetry/opentelemetry-demo/tree/b825c7c257268081dcfeff52d0f053fce1ef2561) | `b825c7c` | 36.08 MB | 1.67 MB | 14 unknown |
+| [FastAPI full stack](https://github.com/fastapi/full-stack-fastapi-template/tree/aabb90126964a164e02aff39e7c385bb0598236d) | `aabb901` | 18.78 MB | 1.80 MB | 1 reachable |
 
 Sizes are decimal, rounded; exact bytes and provenance are in
 [the catalog](web/public/seeds/catalog.json). Native stores are in `demos/`, browser
@@ -163,9 +165,12 @@ symbols, vectors and history. OpenTelemetry also uses an explicitly curated pack
 and environment scope; its native store retains the full inventory.
 `metadata.browser_coverage` and warnings state every omission. Tests verify browser
 nodes/edges come from the native graph and that advisory findings retain their states.
-Rebuild with `uv run --extra semantic python scripts/build_demos.py`; the script
-requires local source clones at its pinned revisions. `--reuse-native` only recompacts
-matching native snapshots.
+Rebuild with `uv run --python 3.14 --extra semantic python scripts/build_demos.py`.
+The pinned FastAPI source requires Python 3.14 parsing; the CLI still supports Python
+3.10+. Fetch enough history in the pinned local clones: 300 non-merge commits for
+LLM Graph Builder and FastAPI, 1,000 for OpenTelemetry. The builder checks availability.
+`--reuse-native` only recompacts matching native snapshots. The compact seeds retain
+34, 305 and 103 real ghost-coupling edges respectively, along with service ownership.
 
 ## MCP and native extension
 
@@ -233,8 +238,8 @@ Browser imports are bounded to 8 MB, 15,000 nodes and 100,000 relationships.
 Impact previews show at most 500 affected files by default; the canvas and custom
 query output have separate visible limits. Use native stores for a full large
 repository. QA indexed all 20,488 supported files in a pinned VS Code checkout
-into 236,548 nodes and 897,066 relationships, then exercised an explicitly reduced
-browser slice. See [the report](docs/QA_STRESS_REPORT.md) for measurements,
+into 236,581 nodes and 897,554 relationships, then exercised an explicitly reduced
+browser slice. See [the latest validation](docs/TECHNICAL_BUGFIX_VALIDATION.md) for measurements,
 cross-language acceptance cases and remaining coverage limits.
 
 Default tests are offline after dependency installation. Opt-in tests using a real

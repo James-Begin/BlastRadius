@@ -88,7 +88,8 @@ results when semantic coverage is unavailable. Advisory requests are also opt-in
 The repository contains offline extractor, persistence, CLI, MCP, extension,
 supply-chain, search and demo-parity regressions. Separate live checks exercise OSV,
 local embeddings and the real Relate host. Local release totals and browser results are recorded in
-[QA_STRESS_REPORT.md](QA_STRESS_REPORT.md). The Linux engineering workflow passed
+[TECHNICAL_BUGFIX_VALIDATION.md](TECHNICAL_BUGFIX_VALIDATION.md), with earlier stress results in
+[QA_STRESS_REPORT.md](QA_STRESS_REPORT.md). The earlier Linux engineering workflow passed
 all six jobs. The current QA changes have not been republished to the hosted preview.
 
 This is conservative static analysis, not whole-program runtime verification.
@@ -98,7 +99,7 @@ History is sampled, audits use a saved graph and tracked files, and advisories
 reflect their saved scan. Source bodies and environment values are omitted, but
 paths, symbols and key names still describe the indexed repository.
 
-The pinned browser seeds are approximately 1.88 MB, 1.19 MB and 1.67 MB for LLM Graph
+The pinned browser seeds are approximately 1.84 MB, 1.67 MB and 1.80 MB for LLM Graph
 Builder, OpenTelemetry and FastAPI full stack respectively. Their native stores
 retain the full indexed graphs. The saved LLM Graph Builder advisory snapshot has
 twenty-two observed endpoint/package findings and three unknown findings; these are

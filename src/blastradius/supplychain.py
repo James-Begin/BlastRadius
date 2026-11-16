@@ -952,19 +952,71 @@ def scan_osv(
 
 
 def triage_database(database: Path) -> dict:
-    """Avoid loading a large repository when the saved scan has no advisory nodes."""
+    """Read advisory evidence with typed Cypher and file-import frontiers."""
     import relate
 
-    from .store import read_graph, read_snapshot_info
+    from .store import _pages, read_snapshot_info
 
-    info = read_snapshot_info(database)
     with relate.connect(str(database), read_only=True) as connection:
-        count = connection.execute("MATCH(v:Vulnerability) RETURN count(v) AS n").single()["n"]
-    graph = (
-        read_graph(database)
-        if count
-        else Graph(metadata=info["metadata"], warnings=info["warnings"])
-    )
+        info = read_snapshot_info(connection)
+        graph = Graph(metadata=info["metadata"], warnings=info["warnings"])
+        columns = (
+            " RETURN s.id AS source,labels(s) AS source_labels,properties(s) AS source_properties,"
+            "type(r) AS type,properties(r) AS properties,t.id AS target,"
+            "labels(t) AS target_labels,properties(t) AS target_properties"
+        )
+
+        def retain(rows):
+            result = []
+            for row in rows:
+                for side in ("source", "target"):
+                    properties = dict(row[f"{side}_properties"])
+                    properties.pop("id", None)
+                    label = next(label for label in row[f"{side}_labels"] if label != "Entity")
+                    graph.add_node(label, row[side].split(":", 1)[1], **properties)
+                graph.add_edge(row["source"], row["type"], row["target"], **row["properties"])
+                result.append(row)
+            return result
+
+        def typed(pattern):
+            return retain(
+                _pages(
+                    connection,
+                    f"MATCH {pattern} WHERE id(r)>$after AND id(r)<=$end" + columns,
+                    f"MATCH {pattern} WHERE id(r)>$after "
+                    "RETURN min(id(r)) AS first,max(id(r)) AS last",
+                )
+            )
+
+        if not typed("(s:Vulnerability)-[r:AFFECTS]->(t:Package)"):
+            return triage_cves(graph)
+        typed("(s:File)-[r:IMPORTS_PKG]->(t:Package)")
+        typed("(s:Package)-[r:DEPENDS_ON]->(t:Package)")
+        exposed = typed("(s:Entity)-[r:EXPOSES_ROUTE]->(t:Endpoint)")
+        symbols = sorted({row["source"] for row in exposed if "Symbol" in row["source_labels"]})
+        frontier = {row["source"] for row in exposed if "File" in row["source_labels"]}
+        for start in range(0, len(symbols), 500):
+            declared = retain(
+                connection.execute(
+                    "MATCH(s:File)-[r:DECLARES]->(t:Symbol) WHERE t.id IN $ids" + columns,
+                    {"ids": symbols[start : start + 500]},
+                )
+            )
+            frontier.update(row["source"] for row in declared)
+        visited = set()
+        while frontier:
+            following = set()
+            ids = sorted(frontier - visited)
+            visited.update(ids)
+            for start in range(0, len(ids), 500):
+                rows = retain(
+                    connection.execute(
+                        "MATCH(s:File)-[r:IMPORTS]->(t:File) WHERE s.id IN $ids" + columns,
+                        {"ids": ids[start : start + 500]},
+                    )
+                )
+                following.update(row["target"] for row in rows)
+            frontier = following - visited
     return triage_cves(graph)
 
 

@@ -441,8 +441,9 @@ export class Engine {
     const names = new Map<string, string>();
     const anchors = new Set<string>();
     const seeds = new Map<string, Record<string, any>[]>();
-    const terminalDeclarations = new Set<string>();
+    const providerKinds = new Map<string, Set<string>>();
     const propagatingSeeds = new Set<string>();
+    const scopedEnv = new Map<string, Set<string>>(), globalEnv = new Set<string>();
     const choose = (map: Map<string, Record<string, any>[]>, id: string, path: Record<string, any>[]) => {
       if (!map.has(id) || canonical(path) < canonical(map.get(id))) map.set(id, path);
     };
@@ -468,12 +469,20 @@ export class Engine {
           + 'RETURN f.id AS id,f.path AS path,type(r) AS type,properties(r) AS evidence ORDER BY f.id,type(r)',
           { id: root.id }).envelope.rows;
         else throw new Error(`Impact is unsupported for this entity type: ${root.id}`);
-        const declarations = new Set(rows.filter(row => row.type === 'DECLARES_CONTRACT'
-          && /\.(proto|sql)$/i.test(row.path)).map(row => row.id));
+        const declaring = new Set(rows.filter(row => ['DECLARES_ENV', 'EXPOSES_ROUTE', 'DECLARES_CONTRACT'].includes(row.type)).map(row => row.id));
         for (const row of rows.sort((a, b) => compare(canonical(a), canonical(b)))) {
-          if ((labels.includes('Contract') && declarations.has(row.id))
-            || (labels.includes('EnvVar') && root.properties.service && row.type === 'DECLARES_ENV')) terminalDeclarations.add(row.id);
-          else propagatingSeeds.add(row.id);
+          if (labels.includes('EnvVar') && row.type === 'READS_ENV') {
+            if (row.evidence.reader_symbol) {
+              if (!scopedEnv.has(row.id)) scopedEnv.set(row.id, new Set());
+              scopedEnv.get(row.id)!.add(root.properties.name);
+            } else globalEnv.add(row.id);
+          }
+          const kind = ({ DECLARES_ENV: 'env', EXPOSES_ROUTE: 'http', DECLARES_CONTRACT: 'contract' } as Record<string, string>)[row.type];
+          if (kind) {
+            if (!providerKinds.has(row.id)) providerKinds.set(row.id, new Set());
+            providerKinds.get(row.id)!.add(kind);
+          }
+          else if (!declaring.has(row.id)) propagatingSeeds.add(row.id);
           choose(seeds, row.id, [{ ...row.evidence,
             source: labels.includes('Service') ? root.id : row.id,
             target: labels.includes('Service') ? row.id : root.id, type: row.type }]);
@@ -483,19 +492,26 @@ export class Engine {
     }
     const changedFiles = [...new Set([...anchors, ...seeds.keys()])].sort(compare);
     let truncated = false;
-    let primary = this.trace.at(-1)!;
+    const primary = this.run('MATCH (root:Entity) WHERE root.id IN $roots '
+      + 'RETURN root.id AS id,labels(root) AS labels,properties(root) AS properties ORDER BY root.id',
+      { roots: roots.map(root => root.id) });
     for (let depth = 0; depth < hops; depth++) {
-      const frontier = [...paths].filter(([id, path]) => path.length === depth
-        && (!terminalDeclarations.has(id) || propagatingSeeds.has(id) || anchors.has(id))).map(([id]) => id).sort(compare);
+      const frontier = [...paths].filter(([, path]) => path.length === depth).map(([id]) => id).sort(compare);
       const candidates = depth === 0 ? new Map(seeds) : new Map<string, Record<string, any>[]>();
       if (frontier.length) {
         const outgoing = direction === 'upstream';
         const pattern = direction === 'both' ? '(f:File)-[r:DEPENDS_ON]-(target:File)'
           : outgoing ? '(f:File)<-[r:DEPENDS_ON]-(target:File)' : '(f:File)-[r:DEPENDS_ON]->(target:File)';
-        primary = this.run(`MATCH ${pattern} WHERE target.id IN $frontier RETURN f.id AS id,f.path AS path,`
+        const expansion = this.run(`MATCH ${pattern} WHERE target.id IN $frontier RETURN f.id AS id,f.path AS path,`
           + 'target.id AS target,startNode(r).id AS edge_source,endNode(r).id AS edge_target,'
           + 'properties(r) AS evidence ORDER BY f.id,target.id', { frontier });
-        for (const row of primary.envelope.rows) if (!paths.has(row.id)) {
+        for (const row of expansion.envelope.rows) if (!paths.has(row.id)) {
+          const incoming = row.edge_target === row.target;
+          if (incoming && scopedEnv.has(row.target) && !anchors.has(row.target) && !globalEnv.has(row.target)
+            && ['import','call'].includes(row.evidence.kind)
+            && !(Array.isArray(row.evidence.env_keys) && row.evidence.env_keys.some((key: string) => scopedEnv.get(row.target)!.has(key)))) continue;
+          if (incoming && !anchors.has(row.target) && !propagatingSeeds.has(row.target)
+            && providerKinds.get(row.target)?.has(row.evidence.kind)) continue;
           choose(candidates, row.id, [...paths.get(row.target)!, {
             ...row.evidence, source: row.edge_source, target: row.edge_target, type: 'DEPENDS_ON',
             ...(direction === 'downstream' ? {} : { traversal_direction: direction }),
@@ -586,17 +602,40 @@ export class Engine {
   }
 
   private cves(): EngineResult {
-    const primary = this.run('MATCH (s:Entity)-[r:DEPENDS_ON|IMPORTS|IMPORTS_PKG|EXPOSES_ROUTE|DECLARES|AFFECTS]->(t:Entity) '
-      + 'RETURN s.id AS source,labels(s) AS source_labels,properties(s) AS source_properties,type(r) AS type,'
+    const columns = ' RETURN s.id AS source,labels(s) AS source_labels,properties(s) AS source_properties,type(r) AS type,'
       + 'properties(r) AS properties,t.id AS target,labels(t) AS target_labels,properties(t) AS target_properties '
-      + 'ORDER BY s.id,t.id,type(r)');
+      + 'ORDER BY s.id,t.id,type(r)';
+    const primary = this.run('MATCH (s:Entity)-[r:EXPOSES_ROUTE]->(t:Endpoint)' + columns);
+    const rows = [...primary.envelope.rows,
+      ...this.run('MATCH(s:Vulnerability)-[r:AFFECTS]->(t:Package)' + columns).envelope.rows,
+      ...this.run('MATCH(s:File)-[r:IMPORTS_PKG]->(t:Package)' + columns).envelope.rows,
+      ...this.run('MATCH(s:Package)-[r:DEPENDS_ON]->(t:Package)' + columns).envelope.rows];
+    const routeSymbols = primary.envelope.rows.filter(row => row.source_labels.includes('Symbol')).map(row => row.source);
+    const initialFiles = new Set<string>(primary.envelope.rows.filter(row => row.source_labels.includes('File')).map(row => row.source));
+    for (let index = 0; index < routeSymbols.length; index += 500) {
+      const declared = this.run('MATCH(s:File)-[r:DECLARES]->(t:Symbol) WHERE t.id IN $ids' + columns,
+        { ids: routeSymbols.slice(index, index + 500) }).envelope.rows;
+      rows.push(...declared); for (const row of declared) initialFiles.add(row.source);
+    }
+    let frontier = [...initialFiles].sort(compare);
+    const visited = new Set<string>();
+    while (frontier.length) {
+      const following = new Set<string>();
+      for (const id of frontier) visited.add(id);
+      for (let index = 0; index < frontier.length; index += 500) {
+        const imports = this.run('MATCH(s:File)-[r:IMPORTS]->(t:File) WHERE s.id IN $ids' + columns,
+          { ids: frontier.slice(index, index + 500) }).envelope.rows;
+        rows.push(...imports); for (const row of imports) if (!visited.has(row.target)) following.add(row.target);
+      }
+      frontier = [...following].sort(compare);
+    }
     const { metadata, warnings } = this.snapshot();
     const nodes = new Map<string, { labels: string[]; properties: Properties }>();
     const adjacency = new Map<string, { target: string; evidence: Record<string, any> }[]>();
     const entries = new Set<string>();
     const imports = new Set<string>();
     const affects: Record<string, any>[] = [];
-    for (const row of primary.envelope.rows) {
+    for (const row of rows) {
       nodes.set(row.source, { labels: row.source_labels, properties: row.source_properties });
       nodes.set(row.target, { labels: row.target_labels, properties: row.target_properties });
       const s = row.source_labels as string[], t = row.target_labels as string[];

@@ -40,10 +40,7 @@ def create_server(database: Path, repository: Path) -> FastMCP:
     @server.tool(annotations=annotations)
     def blast_radius(entity: str, hops: int = 3) -> dict:
         """Explain affected files and evidence paths for an exact entity id, path or name."""
-        info = read_snapshot_info(database)
-        result = ImpactAnalyzer(database).impact([entity], hops=hops)
-        result["warnings"] = info["warnings"]
-        return result
+        return ImpactAnalyzer(database).impact([entity], hops=hops)
 
     @server.tool(annotations=annotations)
     def audit_git_diff(repo_dir: str, base: str = "HEAD") -> dict:

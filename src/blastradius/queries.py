@@ -8,7 +8,7 @@ from typing import Any
 
 import relate
 
-from .graph import SCHEMA_VERSION
+from .store import read_snapshot_info
 
 
 class EntityNotFound(ValueError):
@@ -97,18 +97,10 @@ class ImpactAnalyzer:
             )
         return rows[0]
 
-    def _check_store(self, connection) -> None:
-        rows = self._query(
-            connection,
-            "MATCH (s:BlastRadiusSnapshot {id: 'snapshot'}) RETURN s.schema_version AS version",
-            {},
-        )
-        if (
-            len(rows) != 1
-            or type(rows[0]["version"]) is not int
-            or rows[0]["version"] != SCHEMA_VERSION
-        ):
-            raise ValueError("Not a supported BlastRadius store; index the repository again")
+    def _check_store(self, connection) -> dict:
+        info = read_snapshot_info(connection)
+        self.elapsed_ms += info["engine_elapsed_ms"]
+        return info
 
     def _package_files(self, connection, root: dict) -> list[dict]:
         root_id = root["id"]
@@ -170,15 +162,17 @@ class ImpactAnalyzer:
             raise ValueError("At least one entity id or name string is required")
         self.elapsed_ms = 0.0
         with relate.connect(str(self.database), read_only=True) as connection:
-            self._check_store(connection)
+            info = self._check_store(connection)
             resolved = [self._resolve(connection, entity) for entity in dict.fromkeys(entities)]
             roots = list({root["id"]: root for root in resolved}.values())
             paths: dict[str, list[dict]] = {}
             file_names: dict[str, str] = {}
             anchors: set[str] = set()
             seeds: dict[str, list[dict]] = {}
-            terminal_declarations: set[str] = set()
+            provider_kinds: dict[str, set[str]] = {}
             propagating_seeds: set[str] = set()
+            scoped_env: dict[str, set[str]] = {}
+            global_env: set[str] = set()
 
             def evidence_key(path: list[dict]) -> str:
                 return json.dumps(path, sort_keys=True)
@@ -255,23 +249,27 @@ class ImpactAnalyzer:
                                 {"id": root_id},
                             )
                         )
-                    # A data schema can declare several independent contracts.
-                    # Code declarations (for example SQLModel) still propagate
-                    # through their file imports and API consumers.
-                    declarations = {
+                    declaring = {
                         row["id"]
                         for row in rows
-                        if row["type"] == "DECLARES_CONTRACT"
-                        and row["path"].lower().endswith((".proto", ".sql"))
+                        if row["type"] in {"DECLARES_ENV", "EXPOSES_ROUTE", "DECLARES_CONTRACT"}
                     }
                     for row in sorted(rows, key=lambda item: json.dumps(item, sort_keys=True)):
-                        if ("Contract" in labels and row["id"] in declarations) or (
-                            "EnvVar" in labels
-                            and root["properties"].get("service")
-                            and row["type"] == "DECLARES_ENV"
-                        ):
-                            terminal_declarations.add(row["id"])
-                        else:
+                        if "EnvVar" in labels and row["type"] == "READS_ENV":
+                            if row["evidence"].get("reader_symbol"):
+                                scoped_env.setdefault(row["id"], set()).add(
+                                    root["properties"].get("name", "")
+                                )
+                            else:
+                                global_env.add(row["id"])
+                        kind = {
+                            "DECLARES_ENV": "env",
+                            "EXPOSES_ROUTE": "http",
+                            "DECLARES_CONTRACT": "contract",
+                        }.get(row["type"])
+                        if kind:
+                            provider_kinds.setdefault(row["id"], set()).add(kind)
+                        elif row["id"] not in declaring:
                             propagating_seeds.add(row["id"])
                         candidate = [
                             {
@@ -291,16 +289,7 @@ class ImpactAnalyzer:
             truncated = False
             # Each frontier contains only files at one depth. Every file is visited once.
             for depth in range(hops):
-                frontier = sorted(
-                    node
-                    for node, path in paths.items()
-                    if len(path) == depth
-                    and (
-                        node not in terminal_declarations
-                        or node in propagating_seeds
-                        or node in anchors
-                    )
-                )
+                frontier = sorted(node for node, path in paths.items() if len(path) == depth)
                 candidates = dict(seeds) if depth == 0 else {}
                 rows = []
                 if frontier:
@@ -312,6 +301,21 @@ class ImpactAnalyzer:
                         {"frontier": frontier},
                     )
                 for row in rows:
+                    env_keys = row["evidence"].get("env_keys", [])
+                    if (
+                        row["target"] in scoped_env
+                        and row["target"] not in anchors | global_env
+                        and row["evidence"].get("kind") in {"import", "call"}
+                        and not (
+                            isinstance(env_keys, list)
+                            and scoped_env[row["target"]].intersection(env_keys)
+                        )
+                    ):
+                        continue
+                    if row["target"] not in anchors | propagating_seeds and row["evidence"].get(
+                        "kind"
+                    ) in provider_kinds.get(row["target"], set()):
+                        continue
                     if row["id"] in paths:
                         continue
                     candidate = paths[row["target"]] + [
@@ -382,6 +386,7 @@ class ImpactAnalyzer:
                     )
             return {
                 "roots": roots,
+                "warnings": info["warnings"],
                 "affected": affected,
                 "affected_symbols": affected_symbols,
                 "co_change_warnings": [

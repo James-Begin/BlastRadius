@@ -1,0 +1,33 @@
+{
+  "revision": "d03edc4b18d687c45af067195bad9544b5b07475",
+  "indexed_seconds": 307.063,
+  "nodes": 236581,
+  "edges": 897554,
+  "labels": {
+    "File": 20488,
+    "Symbol": 215050,
+    "EnvVar": 260,
+    "Endpoint": 38,
+    "Service": 2,
+    "Contract": 11,
+    "Package": 732
+  },
+  "native_write_seconds": 49.923,
+  "native_bytes": 133476352,
+  "browser": {
+    "nodes": 15000,
+    "edges": 10038,
+    "bytes": 7989991
+  },
+  "impact": {
+    "seconds": 4.013,
+    "affected": 1000,
+    "truncated": true,
+    "engine_ms": 1498.1897
+  },
+  "search": {
+    "seconds": 2.644,
+    "matches": 25
+  },
+  "peak_rss_bytes": 4860444672
+}
