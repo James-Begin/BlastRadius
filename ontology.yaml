@@ -1,0 +1,175 @@
+schema: https://neo4j.com/docs/ontology-graph-spec/1.1.0/schema.json
+id: blastradius
+version: "1"
+description: >-
+  Graph of repository change impact across language and service boundaries, with supply-chain advisories and Git co-change history, for humans and coding agents. Every node also carries the :Entity label
+  and a canonical key property id ('<Label>:<key>').
+nodes:
+  Service:
+    label: Service
+    description: Deployable runtime or container unit declared in Compose, Dockerfile, or service manifests.
+    properties:
+      id: {type: STRING, key: true, description: "Canonical service id (Service:<key>)"}
+      name: {type: STRING, description: "Service identifier"}
+  File:
+    label: File
+    description: Tracked repository source, configuration, contract, manifest, or test file.
+    properties:
+      id: {type: STRING, key: true, description: "Canonical file id (File:<relative-path>)"}
+      path: {type: STRING, must_exist: true, description: "Repository-relative POSIX path"}
+      name: {type: STRING, description: "Display path or filename"}
+  Symbol:
+    label: Symbol
+    description: Declared function, class, method, interface, wrapper constant, or route handler.
+    properties:
+      id: {type: STRING, key: true, description: "Canonical symbol id (Symbol:<file>:<name>:<line>)"}
+      name: {type: STRING, must_exist: true, description: "Unqualified symbol identifier"}
+      file: {type: STRING, description: "Declaring repository-relative file path"}
+      kind: {type: STRING, description: "function, class, method, constant, or type"}
+      signature: {type: STRING, description: "Sanitized declaration signature"}
+  Endpoint:
+    label: Endpoint
+    description: Exposed or consumed HTTP/REST or RPC route boundary.
+    properties:
+      id: {type: STRING, key: true, description: "Canonical endpoint id (Endpoint:<VERB> <path>)"}
+      method: {type: STRING, description: "HTTP method or RPC verb"}
+      path: {type: STRING, description: "Normalized route path template"}
+  EnvVar:
+    label: EnvVar
+    description: Environment configuration or secret key name (values are never stored).
+    properties:
+      id: {type: STRING, key: true, description: "Canonical env var id (EnvVar:<NAME>)"}
+      name: {type: STRING, must_exist: true, description: "Environment variable key name"}
+  Contract:
+    label: Contract
+    description: Shared data or protocol contract (SQL table, ORM model, Cypher label, GraphQL type, Protobuf message).
+    properties:
+      id: {type: STRING, key: true, description: "Canonical contract id (Contract:<kind>:<name>)"}
+      name: {type: STRING, must_exist: true, description: "Normalized table, message, or schema name"}
+      kind: {type: STRING, description: "sql_table, protobuf, graphql, or cypher"}
+  Package:
+    label: Package
+    description: Resolved direct or transitive dependency from a manifest or lockfile.
+    properties:
+      id: {type: STRING, key: true, description: "Canonical package id (Package:<ecosystem>:<name>@<version>|<scope>)"}
+      name: {type: STRING, must_exist: true, description: "Registry package name"}
+      version: {type: STRING, description: "Locked or pinned package version"}
+      ecosystem: {type: STRING, description: "PyPI, npm, Go, crates.io, RubyGems, or Packagist"}
+  Vulnerability:
+    label: Vulnerability
+    description: Public security advisory from OSV.dev linked to affected locked packages and optional sink symbols.
+    properties:
+      id: {type: STRING, key: true, description: "Canonical advisory id (Vulnerability:<OSV-ID>)"}
+      name: {type: STRING, must_exist: true, description: "Primary OSV or GHSA identifier"}
+      cve_id: {type: STRING, description: "Canonical CVE alias when assigned"}
+      severity: {type: STRING, description: "CRITICAL, HIGH, MEDIUM, LOW, or UNKNOWN"}
+      cvss: {type: FLOAT, description: "Numeric CVSS base score (-1.0 when unavailable)"}
+      summary: {type: STRING, description: "Short advisory summary"}
+  Commit:
+    label: Commit
+    description: Sampled non-merge Git commit used for provenance and temporal co-change analysis.
+    properties:
+      id: {type: STRING, key: true, description: "Canonical commit id (Commit:<sha>)"}
+      sha: {type: STRING, description: "Commit object hash"}
+  Author:
+    label: Author
+    description: Privacy-preserving hashed Git author identity (raw emails are omitted).
+    properties:
+      id: {type: STRING, key: true, description: "Hashed author id (Author:<sha256-prefix>)"}
+      name: {type: STRING, description: "Sanitized display name"}
+relationships:
+  OWNS_FILE:
+    type: OWNS_FILE
+    description: Service build context or Compose mount owns a repository file.
+    from: {node: Service}
+    to: {node: File}
+  DECLARES:
+    type: DECLARES
+    description: Source file declares a symbol.
+    from: {node: File}
+    to: {node: Symbol}
+  IMPORTS:
+    type: IMPORTS
+    description: Source file statically imports another repository file.
+    from: {node: File}
+    to: {node: File}
+  DEPENDS_ON:
+    type: DEPENDS_ON
+    description: Consumer-to-provider dependency across imports, HTTP, config, contracts, or locked packages.
+    from: {node: File}
+    to: {node: File}
+  CALLS:
+    type: CALLS
+    description: Symbol invokes a function, method, constructor, or JSX component symbol.
+    from: {node: Symbol}
+    to: {node: Symbol}
+  EXTENDS:
+    type: EXTENDS
+    description: Class or interface inherits from or implements a base symbol.
+    from: {node: Symbol}
+    to: {node: Symbol}
+  EXPOSES_ROUTE:
+    type: EXPOSES_ROUTE
+    description: File or handler symbol exposes an HTTP/RPC endpoint.
+    from: {node: Symbol}
+    to: {node: Endpoint}
+  CALLS_ROUTE:
+    type: CALLS_ROUTE
+    description: Client file or symbol calls an HTTP/RPC endpoint.
+    from: {node: File}
+    to: {node: Endpoint}
+  DECLARES_ENV:
+    type: DECLARES_ENV
+    description: Configuration file or service declares an environment variable key.
+    from: {node: File}
+    to: {node: EnvVar}
+  READS_ENV:
+    type: READS_ENV
+    description: Source file reads an environment variable key at build or runtime.
+    from: {node: File}
+    to: {node: EnvVar}
+  DECLARES_CONTRACT:
+    type: DECLARES_CONTRACT
+    description: Schema, migration, or proto file defines a data/protocol contract.
+    from: {node: File}
+    to: {node: Contract}
+  READS_CONTRACT:
+    type: READS_CONTRACT
+    description: File or symbol reads from a shared SQL/ORM/Protobuf/GraphQL contract.
+    from: {node: File}
+    to: {node: Contract}
+  WRITES_CONTRACT:
+    type: WRITES_CONTRACT
+    description: File or symbol mutates or writes to a shared contract.
+    from: {node: File}
+    to: {node: Contract}
+  IMPORTS_PKG:
+    type: IMPORTS_PKG
+    description: Source file imports an external package (recording submodules and sink symbols).
+    from: {node: File}
+    to: {node: Package}
+  DECLARES_PACKAGE:
+    type: DECLARES_PACKAGE
+    description: Manifest or lockfile declares a resolved package installation.
+    from: {node: File}
+    to: {node: Package}
+  AFFECTS:
+    type: AFFECTS
+    description: OSV vulnerability advisory affects a locked package version.
+    from: {node: Vulnerability}
+    to: {node: Package}
+  AUTHORED:
+    type: AUTHORED
+    description: Hashed author created a Git commit.
+    from: {node: Author}
+    to: {node: Commit}
+  TOUCHED:
+    type: TOUCHED
+    description: Git commit modified a current repository file.
+    from: {node: Commit}
+    to: {node: File}
+  CO_CHANGED_WITH:
+    type: CO_CHANGED_WITH
+    description: Files that repeatedly co-changed in Git history without any static dependency path (ghost coupling).
+    from: {node: File}
+    to: {node: File}

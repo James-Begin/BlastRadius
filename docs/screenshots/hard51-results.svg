@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="800" viewBox="0 0 1600 800" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="1600" height="800" fill="#0b0d10"/>
+  <rect x="1" y="1" width="1598" height="798" fill="none" stroke="#232936" stroke-width="2" rx="18"/>
+
+  <!-- bars: HARD-51 pass@1, scale 100% = 920px from x=600 -->
+  <g font-size="26">
+    <!-- baseline agent 72.5% -->
+    <text x="560" y="122" text-anchor="end" fill="#a5b2c8" font-family="ui-monospace, Menlo, monospace">baseline agent</text>
+    <rect x="600" y="96" width="667" height="44" rx="8" fill="#8b93a3" opacity="0.45"/>
+    <text x="1287" y="126" fill="#a5b2c8" font-family="ui-monospace, Menlo, monospace">72.5%</text>
+    <!-- codegraph 74.5% -->
+    <text x="560" y="212" text-anchor="end" fill="#a5b2c8" font-family="ui-monospace, Menlo, monospace">codegraph</text>
+    <rect x="600" y="186" width="685" height="44" rx="8" fill="#8b93a3" opacity="0.45"/>
+    <text x="1305" y="216" fill="#a5b2c8" font-family="ui-monospace, Menlo, monospace">74.5%</text>
+    <!-- codebase-memory 75.2% -->
+    <text x="560" y="302" text-anchor="end" fill="#a5b2c8" font-family="ui-monospace, Menlo, monospace">codebase-memory</text>
+    <rect x="600" y="276" width="692" height="44" rx="8" fill="#8b93a3" opacity="0.45"/>
+    <text x="1312" y="306" fill="#a5b2c8" font-family="ui-monospace, Menlo, monospace">75.2%</text>
+    <!-- blastradius 81.0% -->
+    <text x="560" y="392" text-anchor="end" fill="#e9edf5" font-weight="700" font-family="ui-monospace, Menlo, monospace">with BlastRadius</text>
+    <rect x="600" y="366" width="745" height="44" rx="8" fill="#50fa7b"/>
+    <text x="1365" y="396" fill="#50fa7b" font-weight="700" font-family="ui-monospace, Menlo, monospace">81.0%</text>
+  </g>
+
+  <!-- delta marker: from baseline end (667+600) to blastradius end (745+600) -->
+  <rect x="1267" y="428" width="78" height="5" rx="2.5" fill="#ff5555"/>
+  <text x="960" y="470" text-anchor="middle" font-size="24">
+    <tspan fill="#50fa7b" font-weight="700">+8.5 points</tspan>
+    <tspan fill="#a5b2c8"> over baseline · 51 tasks × 3 trials · pass@1</tspan>
+  </text>
+
+  <!-- stat tiles -->
+  <g font-size="24">
+    <rect x="130" y="520" width="430" height="188" rx="18" fill="#12151b" stroke="#232936"/>
+    <text x="164" y="586" font-size="48" font-weight="700" fill="#e9edf5">147 s</text>
+    <text x="164" y="630" fill="#a5b2c8">median run, vs 175 s baseline</text>
+
+    <rect x="585" y="520" width="430" height="188" rx="18" fill="#12151b" stroke="#232936"/>
+    <text x="619" y="586" font-size="48" font-weight="700" fill="#e9edf5">27</text>
+    <text x="619" y="630" fill="#a5b2c8">timeouts, vs 39 baseline</text>
+
+    <rect x="1040" y="520" width="430" height="188" rx="18" fill="#12151b" stroke="#232936"/>
+    <text x="1074" y="586" font-size="48" font-weight="700" fill="#e9edf5">926 tok</text>
+    <text x="1074" y="630" fill="#a5b2c8">context per query, vs 7,235</text>
+    <text x="1074" y="662" fill="#a5b2c8">raw JSON</text>
+  </g>
+
+  <text x="130" y="756" font-size="20" fill="#6d7889">SWE-bench Pro V2 HARD-51 · 51 tasks × 4 arms × 3 replicates · official PatchReplay verifier · same agent and model in every arm</text>
+</svg>

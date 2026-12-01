@@ -1,0 +1,16 @@
+{
+  "backend_only_overlay": {
+    "backend/score.py": "overlays/backend_only/backend/score.py"
+  },
+  "commit": "f056d993a2a3165d8b5e77f8533fe1c9d3dabc5b",
+  "commit_url": "https://github.com/neo4j-labs/llm-graph-builder/commit/f056d993a2a3165d8b5e77f8533fe1c9d3dabc5b",
+  "id": "r3",
+  "license": "Apache-2.0 (see demos/licenses/llm-graph-builder-LICENSE)",
+  "paired_overlay": {
+    "backend/score.py": "overlays/paired/backend/score.py",
+    "frontend/src/services/GetFiles.ts": "overlays/paired/frontend/src/services/GetFiles.ts"
+  },
+  "parent_commit": "39bb3ef552260093c78346a9478672c115afac53",
+  "repository": "neo4j-labs/llm-graph-builder",
+  "title": "GET /sources_list -> POST /sources_list"
+}

@@ -1,0 +1,17 @@
+{
+  "backend_only_overlay": {
+    "backend/score.py": "overlays/backend_only/backend/score.py"
+  },
+  "commit": "c68de2f79c216d375358736d186187b07e19bcf7",
+  "commit_url": "https://github.com/neo4j-labs/llm-graph-builder/commit/c68de2f79c216d375358736d186187b07e19bcf7",
+  "id": "r2",
+  "license": "Apache-2.0 (see demos/licenses/llm-graph-builder-LICENSE)",
+  "paired_overlay": {
+    "backend/score.py": "overlays/paired/backend/score.py",
+    "frontend/src/services/PostProcessing.ts": "overlays/paired/frontend/src/services/PostProcessing.ts",
+    "frontend/src/services/UpdateGraph.ts": null
+  },
+  "parent_commit": "28e6bd87be0a970214ef4b98a272aad071f42085",
+  "repository": "neo4j-labs/llm-graph-builder",
+  "title": "POST /update_similarity_graph -> POST /post_processing"
+}

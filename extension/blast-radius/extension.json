@@ -1,0 +1,22 @@
+{
+  "kind": "command",
+  "name": "blast-radius",
+  "version": "0.2.0",
+  "protocol": "2025-06-18",
+  "flags": [
+    {"kind": "integer", "name": "max-commits", "default": 200},
+    {"kind": "boolean", "name": "no-history", "default": false},
+    {"kind": "boolean", "name": "scan-cves", "default": false},
+    {"kind": "boolean", "name": "scan-osv", "default": false},
+    {"kind": "boolean", "name": "embeddings", "default": false},
+    {"kind": "integer", "name": "max-symbols", "default": 2000},
+    {"kind": "string", "name": "cache-dir", "default": ".blastradius"},
+    {"kind": "boolean", "name": "first-party-git", "default": false},
+    {"kind": "string", "name": "relate-binary", "default": "relate"},
+    {"kind": "string", "name": "relate-config", "default": ""}
+  ],
+  "positional": {"name": "DIR"},
+  "requires-fresh-store": true,
+  "commit": "whole-import",
+  "executable": "blast-radius.py"
+}

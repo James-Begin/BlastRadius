@@ -1,0 +1,287 @@
+{
+  "index_stats": {
+    "BlastRadius": {
+      "fastapi-fullstack": {
+        "build_ms": 1453.5,
+        "full_rl_kb": 18020.0,
+        "index_kb": 3700.0
+      },
+      "llm-graph-builder": {
+        "build_ms": 4044.0,
+        "full_rl_kb": 25320.0,
+        "index_kb": 6684.0
+      },
+      "opentelemetry-demo": {
+        "build_ms": 9677.8,
+        "full_rl_kb": 35540.0,
+        "index_kb": 11216.0
+      }
+    },
+    "CodeGraph v1.6.2": {
+      "fastapi-fullstack": {
+        "build_ms": 699.2,
+        "index_kb": 5152.2
+      },
+      "llm-graph-builder": {
+        "build_ms": 1579.2,
+        "index_kb": 9616.2
+      },
+      "opentelemetry-demo": {
+        "build_ms": 3387.9,
+        "index_kb": 22864.2
+      }
+    },
+    "Graphify v0.9": {
+      "fastapi-fullstack": {
+        "build_ms": 1347.2,
+        "index_kb": 1696.4
+      },
+      "llm-graph-builder": {
+        "build_ms": 1927.3,
+        "index_kb": 1709.4
+      },
+      "opentelemetry-demo": {
+        "build_ms": 2464.6,
+        "index_kb": 5218.4
+      }
+    },
+    "code-review-graph v2.4.0": {
+      "fastapi-fullstack": {
+        "build_ms": 1177.4,
+        "index_kb": 15672.1
+      },
+      "llm-graph-builder": {
+        "build_ms": 1807.0,
+        "index_kb": 22392.1
+      },
+      "opentelemetry-demo": {
+        "build_ms": 10254.9,
+        "index_kb": 115740.1
+      }
+    },
+    "codebase-memory-mcp v0.12.1": {
+      "fastapi-fullstack": {
+        "build_ms": 1208.4,
+        "index_kb": 11624.3
+      },
+      "llm-graph-builder": {
+        "build_ms": 1456.6,
+        "index_kb": 15954.4
+      },
+      "opentelemetry-demo": {
+        "build_ms": 2748.3,
+        "index_kb": 54568.0
+      }
+    }
+  },
+  "mcp_schemas": {
+    "BlastRadius": {
+      "license": "MIT",
+      "schema_tokens": 1066,
+      "tools": 5
+    },
+    "CodeGraph v1.6.2": {
+      "license": "MIT",
+      "schema_tokens": 699,
+      "tools": 1
+    },
+    "Graphify v0.9": {
+      "license": "Apache-2.0",
+      "schema_tokens": 2932,
+      "tools": 1
+    },
+    "code-review-graph v2.4.0": {
+      "license": "MIT",
+      "schema_tokens": 13516,
+      "tools": 30
+    },
+    "codebase-memory-mcp v0.12.1": {
+      "license": "MIT",
+      "schema_tokens": 9464,
+      "tools": 17
+    },
+    "git grep + read": {
+      "license": "Built-in",
+      "schema_tokens": 180,
+      "tools": 2
+    }
+  },
+  "regimes": {
+    "cross_boundary": {
+      "BlastRadius": {
+        "f1": 0.773,
+        "median_ms": 1.33,
+        "median_tokens": 952,
+        "precision": 0.762,
+        "recall": 0.817
+      },
+      "CodeGraph v1.6.2": {
+        "f1": 0.238,
+        "median_ms": 537.07,
+        "median_tokens": 4084,
+        "precision": 0.157,
+        "recall": 0.616
+      },
+      "Graphify v0.9": {
+        "f1": 0.029,
+        "median_ms": 26.06,
+        "median_tokens": 60,
+        "precision": 0.028,
+        "recall": 0.031
+      },
+      "code-review-graph v2.4.0": {
+        "f1": 0.031,
+        "median_ms": 88.81,
+        "median_tokens": 2205,
+        "precision": 0.023,
+        "recall": 0.047
+      },
+      "codebase-memory-mcp v0.12.1": {
+        "f1": 0.263,
+        "median_ms": 4397.42,
+        "median_tokens": 559,
+        "precision": 0.31,
+        "recall": 0.358
+      },
+      "git grep + read": {
+        "f1": 0.481,
+        "median_ms": 29.61,
+        "median_tokens": 1486,
+        "precision": 0.46,
+        "recall": 0.617
+      }
+    },
+    "ghost_coupling": {
+      "BlastRadius": {
+        "f1": 1.0,
+        "median_ms": 1.52,
+        "median_tokens": 473,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "CodeGraph v1.6.2": {
+        "f1": 0.032,
+        "median_ms": 367.95,
+        "median_tokens": 1902,
+        "precision": 0.022,
+        "recall": 0.056
+      },
+      "Graphify v0.9": {
+        "f1": 0.0,
+        "median_ms": 4.98,
+        "median_tokens": 27,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      "code-review-graph v2.4.0": {
+        "f1": 0.0,
+        "median_ms": 16.23,
+        "median_tokens": 254,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      "codebase-memory-mcp v0.12.1": {
+        "f1": 0.0,
+        "median_ms": 2439.74,
+        "median_tokens": 1095,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      "git grep + read": {
+        "f1": 0.042,
+        "median_ms": 28.64,
+        "median_tokens": 399,
+        "precision": 0.167,
+        "recall": 0.024
+      }
+    },
+    "intra_language": {
+      "BlastRadius": {
+        "f1": 0.789,
+        "median_ms": 1.7,
+        "median_tokens": 1115,
+        "precision": 0.757,
+        "recall": 0.833
+      },
+      "CodeGraph v1.6.2": {
+        "f1": 0.471,
+        "median_ms": 503.99,
+        "median_tokens": 4755,
+        "precision": 0.347,
+        "recall": 0.823
+      },
+      "Graphify v0.9": {
+        "f1": 0.506,
+        "median_ms": 35.19,
+        "median_tokens": 269,
+        "precision": 0.563,
+        "recall": 0.477
+      },
+      "code-review-graph v2.4.0": {
+        "f1": 0.895,
+        "median_ms": 50.59,
+        "median_tokens": 19496,
+        "precision": 0.914,
+        "recall": 0.917
+      },
+      "codebase-memory-mcp v0.12.1": {
+        "f1": 0.791,
+        "median_ms": 4399.13,
+        "median_tokens": 974,
+        "precision": 0.752,
+        "recall": 0.903
+      },
+      "git grep + read": {
+        "f1": 0.742,
+        "median_ms": 26.52,
+        "median_tokens": 5076,
+        "precision": 0.679,
+        "recall": 0.962
+      }
+    },
+    "polyglot_config": {
+      "BlastRadius": {
+        "f1": 0.944,
+        "median_ms": 1.29,
+        "median_tokens": 1063,
+        "precision": 0.917,
+        "recall": 1.0
+      },
+      "CodeGraph v1.6.2": {
+        "f1": 0.127,
+        "median_ms": 395.9,
+        "median_tokens": 3888,
+        "precision": 0.095,
+        "recall": 0.217
+      },
+      "Graphify v0.9": {
+        "f1": 0.0,
+        "median_ms": 2.19,
+        "median_tokens": 6,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      "code-review-graph v2.4.0": {
+        "f1": 0.151,
+        "median_ms": 50.0,
+        "median_tokens": 282,
+        "precision": 0.306,
+        "recall": 0.108
+      },
+      "codebase-memory-mcp v0.12.1": {
+        "f1": 0.474,
+        "median_ms": 2435.09,
+        "median_tokens": 377,
+        "precision": 0.708,
+        "recall": 0.372
+      },
+      "git grep + read": {
+        "f1": 0.74,
+        "median_ms": 27.85,
+        "median_tokens": 4212,
+        "precision": 0.632,
+        "recall": 1.0
+      }
+    }
+  }
+}

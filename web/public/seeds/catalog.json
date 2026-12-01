@@ -1,0 +1,86 @@
+[
+  {
+    "id": "llm-graph-builder",
+    "repository": "neo4j-labs/llm-graph-builder",
+    "revision": "a728de68d8c75720081816d47b5900a84d93fdcf",
+    "env": "TRACK_USER_USAGE",
+    "description": "FastAPI, React and scheduled token-reset jobs",
+    "path": "seeds/llm-graph-builder.seed.json",
+    "nodes": 880,
+    "edges": 4341,
+    "bytes": 1985086,
+    "native_bytes": 31539200,
+    "source_url": "https://github.com/neo4j-labs/llm-graph-builder",
+    "labels": {
+      "Contract": 5,
+      "Endpoint": 70,
+      "EnvVar": 170,
+      "File": 279,
+      "Package": 105,
+      "Service": 2,
+      "Symbol": 101,
+      "Vulnerability": 148
+    },
+    "advisories": {
+      "reachable": 39,
+      "unknown": 129,
+      "not_observed": 0
+    }
+  },
+  {
+    "id": "opentelemetry-demo",
+    "repository": "open-telemetry/opentelemetry-demo",
+    "revision": "b825c7c257268081dcfeff52d0f053fce1ef2561",
+    "env": "OTEL_SERVICE_NAME",
+    "description": "Polyglot services and shared Protobuf contracts",
+    "path": "seeds/opentelemetry-demo.seed.json",
+    "nodes": 1655,
+    "edges": 4670,
+    "bytes": 1984134,
+    "native_bytes": 47058944,
+    "source_url": "https://github.com/open-telemetry/opentelemetry-demo",
+    "labels": {
+      "Contract": 57,
+      "Endpoint": 35,
+      "EnvVar": 607,
+      "File": 589,
+      "Package": 209,
+      "Service": 42,
+      "Symbol": 102,
+      "Vulnerability": 14
+    },
+    "advisories": {
+      "reachable": 6,
+      "unknown": 12,
+      "not_observed": 5
+    }
+  },
+  {
+    "id": "fastapi-fullstack",
+    "repository": "fastapi/full-stack-fastapi-template",
+    "revision": "aabb90126964a164e02aff39e7c385bb0598236d",
+    "env": "DATABASE_URL",
+    "description": "SQLModel, Alembic migrations and a typed web client",
+    "path": "seeds/fastapi-fullstack.seed.json",
+    "nodes": 1056,
+    "edges": 4470,
+    "bytes": 1996066,
+    "native_bytes": 21737472,
+    "source_url": "https://github.com/fastapi/full-stack-fastapi-template",
+    "labels": {
+      "Contract": 2,
+      "Endpoint": 69,
+      "EnvVar": 94,
+      "File": 238,
+      "Package": 133,
+      "Service": 14,
+      "Symbol": 505,
+      "Vulnerability": 1
+    },
+    "advisories": {
+      "reachable": 1,
+      "unknown": 0,
+      "not_observed": 0
+    }
+  }
+]
