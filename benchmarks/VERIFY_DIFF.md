@@ -47,3 +47,6 @@ and child objects from each repository first.
 uv run --frozen --python 3.14 python benchmarks/run_verify_diff.py \
   --clones /path/to/clones --output /tmp/verify-diff-results.json
 ```
+
+The [external route history evaluation](ROUTE_HISTORY.md) focuses on three route
+changes in Gradio and Open WebUI.

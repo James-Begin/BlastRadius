@@ -5,7 +5,8 @@
 <h1 align="center">BlastRadius</h1>
 
 <p align="center">
-  <strong>Your Python patch renamed a route. BlastRadius finds the TypeScript caller it broke before you merge.</strong>
+  <strong>Catch broken API calls before you merge</strong><br>
+  Your Python patch renamed a route. BlastRadius finds the TypeScript caller it broke before you merge.
 </p>
 
 <p align="center">
@@ -51,7 +52,8 @@ On [SWE-bench Pro V2 HARD-51](https://huggingface.co/datasets/ScaleAI/SWE-bench_
 
 The [held-out `verify_diff` evaluation](benchmarks/VERIFY_DIFF.md) tests the gate
 directly on pinned historical changes and reports missed regressions and false alarms
-by invariant.
+by invariant. A separate [route history evaluation](benchmarks/ROUTE_HISTORY.md)
+checks unseen Gradio and Open WebUI changes.
 
 ## Try it
 
