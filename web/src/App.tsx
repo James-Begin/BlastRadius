@@ -1,3 +1,4 @@
+import { FixtureEditor } from "./FixtureEditor";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ForceGraph2D, {
   type ForceGraphMethods,
@@ -1477,9 +1478,21 @@ export default function App() {
                 <span>{changed.length}</span>
               </h3>
               <div className="whatif-actions">
-                <small className="whatif-caption">
-                  Isolated WASM check (main store unchanged)
-                </small>
+                <FixtureEditor
+                  run={(fixture) =>
+                    client
+                      .current!.request("fixture_edit", { fixture })
+                      .then(
+                        ({ verdict, reason, caller_route, handler_route }) => ({
+                          verdict,
+                          reason,
+                          caller_route,
+                          handler_route,
+                        }),
+                      )
+                  }
+                />
+                <small className="whatif-caption">Interactive replays</small>
                 {repoId === "llm-graph-builder" && (
                   <div className="whatif-row">
                     <button

@@ -2079,3 +2079,60 @@ select option {
   margin-top: 10px;
   width: 100%;
 }
+
+.fixture-editor {
+  width: min(820px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 20px;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.fixture-editor::backdrop {
+  background: #08090ccc;
+}
+.fixture-editor header,
+.fixture-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fixture-editor h2 {
+  margin: 0;
+}
+.fixture-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+}
+.fixture-files label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.fixture-files textarea {
+  width: 100%;
+  min-height: 166px;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 10px;
+  background: #0b0d10;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.fixture-actions {
+  justify-content: flex-start;
+  margin-top: 12px;
+}
+.fixture-result {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.fixture-result:empty {
+  display: none;
+}

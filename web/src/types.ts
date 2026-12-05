@@ -73,10 +73,11 @@ export type Direction = "downstream" | "upstream" | "both";
 
 export interface WorkerRequest {
   id: string | number;
-  op: "load" | "impact" | "ghosts" | "cves" | "search" | "query" | "what_if";
+  op: "load" | "impact" | "ghosts" | "cves" | "search" | "query" | "what_if" | "fixture_edit";
   simulation?:
     "r1" | "r1_paired" | "l1" | "zero_lockfile_cve" | "orphaned_route";
   delta?: Record<string, any>;
+  fixture?: { handler: string; caller: string };
   seed?: GraphSeed;
   entities?: string[];
   hops?: number;

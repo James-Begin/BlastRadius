@@ -1,0 +1,14 @@
+api/main.py:6 -[:EXPOSES_ROUTE]-> GET /document-status
+web/poll.ts:2 -[:CALLS_ROUTE]-> GET /document-status
+
+Backend only: ACTION_REQUIRED (exit 2)
+ORPHANED_ROUTE: web/poll.ts:2 (pollDocument) calls GET /document-status, removed from api/main.py:6 (now exposes GET /documents/status at api/main.py:6).
+Baseline SHA-256 before: <baseline SHA-256>
+Baseline SHA-256 after:  <same baseline SHA-256>
+Rollback verified.
+
+Backend + caller: CLEAN (exit 0)
+web/poll.ts:2 and api/main.py:6 now agree on GET /documents/status.
+Baseline SHA-256 before: <same baseline SHA-256>
+Baseline SHA-256 after:  <same baseline SHA-256>
+Rollback verified.

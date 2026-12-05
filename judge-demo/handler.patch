@@ -1,0 +1,11 @@
+diff --git a/api/main.py b/api/main.py
+--- a/api/main.py
++++ b/api/main.py
+@@ -3,6 +3,6 @@
+ app = FastAPI()
+ 
+ 
+-@app.get("/document-status")
++@app.get("/documents/status")
+ def document_status():
+     return {"status": "ready"}
