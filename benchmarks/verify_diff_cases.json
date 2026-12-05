@@ -1,0 +1,86 @@
+{
+  "method": "Judge findings from source diffs and upstream follow-up fixes. Use complete parent-to-commit diffs unless a path subset is explicitly stated. No case was selected using a verify_diff verdict. This small targeted sample is not a population estimate.",
+  "cases": [
+    {
+      "id": "otel-envoy-regression",
+      "cohort": "held-out historical",
+      "repository": "open-telemetry/opentelemetry-demo",
+      "clone": "opentelemetry-demo",
+      "parent": "22610d752f2d99e54004819c6f0d7181a622e3d2",
+      "commit": "78e00fdbcc818b87238782e371f225a064223c42",
+      "why": "The base Envoy template starts reading CHATBOT_HOST and CHATBOT_PORT; only the optional agent Compose file passes them to frontend-proxy. Upstream fix b58dc426e7407cda0aa6160a1d24a33f67080a85 documents the bootstrap regression.",
+      "expected": {"SERVICE_ENV_MISSING": ["frontend-proxy", "CHATBOT_HOST"]}
+    },
+    {
+      "id": "otel-collector-regression",
+      "cohort": "held-out historical",
+      "repository": "open-telemetry/opentelemetry-demo",
+      "clone": "opentelemetry-demo",
+      "parent": "6b9c58e4cd188c703758e449bb57415f24d1f1df",
+      "commit": "c72dbfed5c53599b76d1f26cff55af940e24b20b",
+      "why": "The collector template starts reading KAFKA_ADDR, which the collector container does not receive. Upstream fix 84b82b264a2356dce17dc6ade142f37f92364480 adds it to the collector environment.",
+      "expected": {"SERVICE_ENV_MISSING": ["otel-collector", "KAFKA_ADDR"]}
+    },
+    {
+      "id": "otel-review-removal",
+      "cohort": "held-out historical",
+      "repository": "open-telemetry/opentelemetry-demo",
+      "clone": "opentelemetry-demo",
+      "parent": "fad3a6157e402c06128d63482b1f20b8df79e2f1",
+      "commit": "66a5b733574c7dfbe8b6ff1d76fafb1db01d6338",
+      "why": "A coordinated removal updates the proto, generated consumers, gateway and UI. It should not leave a Product Review contract consumer.",
+      "expected": {}
+    },
+    {
+      "id": "otel-review-schema-only",
+      "cohort": "held-out counterfactual",
+      "repository": "open-telemetry/opentelemetry-demo",
+      "clone": "opentelemetry-demo",
+      "parent": "fad3a6157e402c06128d63482b1f20b8df79e2f1",
+      "commit": "66a5b733574c7dfbe8b6ff1d76fafb1db01d6338",
+      "paths": ["pb/demo.proto"],
+      "why": "Apply only the real schema edit. The unchanged TypeScript response decoder still references GetProductReviewsResponse, removed from the schema.",
+      "expected": {"ORPHANED_CONTRACT": ["GetProductReviewsResponse", "src/frontend/protos/demo.ts"]}
+    },
+    {
+      "id": "fastapi-created-at",
+      "cohort": "held-out historical",
+      "repository": "fastapi/full-stack-fastapi-template",
+      "clone": "fastapi-fullstack",
+      "parent": "2720308701fef9d22505013d4c417bfe3afb4530",
+      "commit": "3c1f7c4cdb67dff619898d66236cf6e09cb7c3e2",
+      "why": "Adds timestamp fields together with an Alembic migration and regenerated TypeScript types. Existing routes and table identities stay intact.",
+      "expected": {}
+    },
+    {
+      "id": "fastapi-sdk-migration",
+      "cohort": "held-out historical",
+      "repository": "fastapi/full-stack-fastapi-template",
+      "clone": "fastapi-fullstack",
+      "parent": "f8b7926d1cec1e81ea9b99b3c498022071ca85cd",
+      "commit": "a8f1ba0e70e96414fa020cd3bede7daac73fd753",
+      "why": "Updates the generated SDK and the matching application call sites. The migration does not remove the backend endpoints.",
+      "expected": {}
+    },
+    {
+      "id": "llm-unused-route-removal",
+      "cohort": "held-out historical",
+      "repository": "neo4j-labs/llm-graph-builder",
+      "clone": "llm-graph-builder",
+      "parent": "4cf1c5d06eeafdd4c22293521f75e065621d43c2",
+      "commit": "c3fc9d68791c45343fe07e13fd89cc40c4ba8361",
+      "why": "Removes the unused get_vector_dimensions endpoint and moves the behavior into connect. Git grep finds no other literal call to the removed path in the parent.",
+      "expected": {}
+    },
+    {
+      "id": "llm-sources-list-known",
+      "cohort": "known positive control",
+      "repository": "neo4j-labs/llm-graph-builder",
+      "clone": "llm-graph-builder",
+      "parent": "39bb3ef552260093c78346a9478672c115afac53",
+      "commit": "f056d993a2a3165d8b5e77f8533fe1c9d3dabc5b",
+      "why": "The full change updates the web caller to POST and leaves the Locust GET behind. This is the existing upstream issue #1660 and is excluded from the held-out results.",
+      "expected": {"ORPHANED_ROUTE": ["backend/locustperf.py", "GET /sources_list"]}
+    }
+  ]
+}
