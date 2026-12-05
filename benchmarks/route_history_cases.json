@@ -8,7 +8,7 @@
       "clone": "gradio",
       "parent": "38cf71234bf57fe9da6eea2d32b1d6e7ef35c700",
       "commit": "2e179d35be6ed60a5a6bfc7303178d63e41781ad",
-      "paths": ["gradio/routes.py"],
+      "paths": ["gradio"],
       "why": "The handler moves POST /reset to /gradio_api/reset. The parent client uses fetch for POST /reset in client/js/src/utils/submit.ts. Upstream pull request #9200 updates both.",
       "expected": {"ORPHANED_ROUTE": ["client/js/src/utils/submit.ts", "POST /reset"]}
     },
