@@ -5,15 +5,14 @@
 <h1 align="center">BlastRadius</h1>
 
 <p align="center">
-  <strong>The route moved and the caller didn't.</strong><br>
-  Your Python patch renamed an API route. BlastRadius finds the TypeScript caller it left behind, before you merge.
+  <strong>Your Python patch renamed a route. BlastRadius finds the TypeScript caller it broke before you merge.</strong>
 </p>
 
 <p align="center">
-  <a href="#try-it"><strong>Try it</strong></a> ·
-  <a href="#results"><strong>Results</strong></a> ·
-  <a href="https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&mode=diff&case=r1"><strong>Studio in your browser</strong></a> ·
-  <a href="#how-it-works"><strong>How it works</strong></a>
+  <a href="https://www.youtube.com/watch?v=PEq7cq4-CAc"><strong>Short video</strong></a> ·
+  <a href="https://github.com/James-Begin/BlastRadius/releases/tag/judge-demo-v1"><strong>Native demo on source edits</strong></a> ·
+  <a href="https://github.com/neo4j-labs/llm-graph-builder/issues/1660"><strong>Upstream bug report</strong></a> ·
+  <a href="https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&mode=diff&case=r1"><strong>Studio interactive replay</strong></a>
 </p>
 
 <p align="center">
@@ -22,6 +21,12 @@
 </p>
 
 https://github.com/user-attachments/assets/66bf640e-5e0c-45f3-8568-2b33b7a51b48
+
+The [standalone native judge demo](judge-demo/) runs the real `index` and `what-if`
+commands on two pinned files. One command returns `ACTION_REQUIRED` for the
+backend-only route rename and `CLEAN` after updating the caller. Read the input
+patches, exact Relate Cypher, both source locations, and the CI transcript alongside
+the demo.
 
 ## What running it looks like
 
@@ -44,7 +49,21 @@ R3 replays `f056d99`, a February 2025 security fix in [`neo4j-labs/llm-graph-bui
 
 On [SWE-bench Pro V2 HARD-51](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) (51 tasks × 3 replicates, 612 trials), the same agent with the same model and the official PatchReplay grader scores 81.0% with BlastRadius against 72.5% for the baseline agent. It also finishes sooner, times out less, and reads 926 tokens of context per query instead of 7,235. On 24 hand-written counterfactual patches the check flagged 14 of 16 that should be flagged, none of 8 benign ones, and the baseline store was byte-for-byte unchanged after every run. Methods and raw results: [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md).
 
+The [held-out `verify_diff` evaluation](benchmarks/VERIFY_DIFF.md) tests the gate
+directly on pinned historical changes and reports missed regressions and false alarms
+by invariant.
+
 ## Try it
+
+Download and extract the [standalone judge bundle](https://github.com/James-Begin/BlastRadius/releases/download/judge-demo-v1/blastradius-judge.tar.gz).
+From its extracted directory, run:
+
+```sh
+uv run --frozen --python 3.12 python judge-demo/run.py
+```
+
+The [native demo guide](judge-demo/) includes the patches, invariant and expected
+output. The historical replay below uses the full repository.
 
 You need [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`) and Python 3.12. Installing needs the network; everything after that runs offline. The first clone is large (about 180 MB) because the graph stores for the demos are committed.
 
@@ -71,7 +90,7 @@ With `--fail-on findings`, the exit code is `0` for no new findings, `2` for fin
 
 ## In the browser
 
-[BlastRadius Studio](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&mode=diff&case=r1) runs Relate WASM in a Web Worker over a JSON export of the same graph. For R1 it applies the graph delta exported from the native run ([`r1.delta.json`](web/public/seeds/r1.delta.json)); it doesn't parse source patches in the browser.
+[BlastRadius Studio](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&mode=diff&case=r1) runs Relate WASM in a Web Worker over a JSON export of the same graph. For R1 it applies the graph delta exported from the native run ([`r1.delta.json`](web/public/seeds/r1.delta.json)); this is an interactive replay. In Diff gate, **Check a fresh source edit** opens the two-file fixture and checks new literal route edits in Relate WASM. Other source shapes receive `UNSUPPORTED`.
 
 | Handler file alone | With the frontend file |
 | --- | --- |

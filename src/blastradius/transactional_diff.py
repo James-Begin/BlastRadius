@@ -27,6 +27,16 @@ from .queries import _is_test
 from .store import _parse_snapshot
 from .supplychain import enrich_packages, triage_cves
 
+ORPHAN_ROUTE_CYPHER = (
+    "MATCH (caller:Entity)-[cr:CALLS_ROUTE]->(ep:Endpoint) "
+    "WHERE NOT EXISTS { MATCH (:Entity)-[:EXPOSES_ROUTE]->(ep) } "
+    "OPTIONAL MATCH (owner:File)-[:DECLARES]->(caller) "
+    "RETURN caller.id AS caller_id, labels(caller) AS clabels, "
+    "coalesce(owner.path, caller.path) AS caller_file, "
+    "caller.name AS caller_name, cr.line AS caller_line, "
+    "ep.id AS ep_id, ep.name AS ep_name"
+)
+
 _SENSITIVE_ENV_RE = re.compile(
     r"(?:SECRET|TOKEN|PASSWORD|PASSWD|PWD|API_KEY|PRIVATE|CREDENTIAL|AUTH|DSN|DATABASE_URL|NEO4J|OPENAI|ANTHROPIC|AWS_)",
     re.I,
@@ -201,15 +211,7 @@ def _boundary_snapshot(conn: Any) -> tuple[dict[str, Any], float]:
             exposers_by_route[rname].append(pair)
         routes_by_handler[fpath].setdefault(rname, ln)
 
-    orphan_route_rows = fetch(
-        "MATCH (caller:Entity)-[cr:CALLS_ROUTE]->(ep:Endpoint) "
-        "WHERE NOT EXISTS { MATCH (:Entity)-[:EXPOSES_ROUTE]->(ep) } "
-        "OPTIONAL MATCH (owner:File)-[:DECLARES]->(caller) "
-        "RETURN caller.id AS caller_id, labels(caller) AS clabels, "
-        "coalesce(owner.path, caller.path) AS caller_file, "
-        "caller.name AS caller_name, cr.line AS caller_line, "
-        "ep.id AS ep_id, ep.name AS ep_name"
-    )
+    orphan_route_rows = fetch(ORPHAN_ROUTE_CYPHER)
     # Deduplicate File + Symbol and unscoped + service-scoped Endpoint findings by
     # (caller_file, caller_line_or_0, canonical_route_name)
     orphan_routes: dict[tuple[str, int, str], dict[str, Any]] = {}

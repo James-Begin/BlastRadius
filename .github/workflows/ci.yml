@@ -24,6 +24,33 @@ jobs:
       - run: uv run --python ${{ matrix.python }} ruff format --check src tests scripts
       - run: uv run --python ${{ matrix.python }} pytest -q
 
+  native-judge:
+    name: Native judge demo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Pack the standalone demo
+        run: |
+          mkdir -p "$RUNNER_TEMP/judge-demo" "$RUNNER_TEMP/judge-evidence"
+          git archive --format=tar.gz --prefix=blastradius-judge/ HEAD \
+            LICENSE README.md pyproject.toml uv.lock src judge-demo \
+            > "$RUNNER_TEMP/judge-evidence/blastradius-judge.tar.gz"
+          tar -xzf "$RUNNER_TEMP/judge-evidence/blastradius-judge.tar.gz" -C "$RUNNER_TEMP/judge-demo"
+      - name: Run the checker on source edits
+        working-directory: ${{ runner.temp }}/judge-demo/blastradius-judge
+        shell: bash
+        run: |
+          uv run --frozen --python 3.12 python judge-demo/run.py \
+            --evidence "$RUNNER_TEMP/judge-evidence" | tee "$RUNNER_TEMP/judge-evidence/output.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-judge-evidence
+          path: ${{ runner.temp }}/judge-evidence
+          if-no-files-found: error
+
   package:
     runs-on: ubuntu-latest
     steps:

@@ -1,3 +1,4 @@
+import { readFixtureRoutes } from "./fixture-route.ts";
 import { isWasmTrap } from "@relate/relate-wasm/trap.js";
 import type {
   DatabaseLike,
@@ -316,6 +317,7 @@ export class Engine {
       throw new Error("A request requires a string or numeric id");
     }
     if (request.op === "load") return this.load(request.seed);
+    if (request.op === "fixture_edit") return this.fixtureEdit(request);
     if (!this.db || !this.currentSeed)
       throw new Error("Load a repository snapshot first");
     switch (request.op) {
@@ -1486,6 +1488,42 @@ export class Engine {
         new Set(candidates).size > MAX_DISPLAY_NODES ||
         edgeRows.length > MAX_DISPLAY_EDGES,
     };
+  }
+
+  private fixtureEdit(request: WorkerRequest): EngineResult {
+    const parsed = readFixtureRoutes(request.fixture?.handler, request.fixture?.caller);
+    const empty = { query: "", params: {}, envelope: { columns: [], rows: [], stats: {}, error: null }, plan: null, subgraph: { nodes: [], edges: [] }, trace: this.trace, engine_elapsed_ms: 0, wall_elapsed_ms: 0 };
+    if ("unsupported" in parsed) {
+      return { ...empty, verdict: "UNSUPPORTED", reason: parsed.unsupported };
+    }
+    const sandbox = this.createDatabase();
+    try {
+      this.execute(
+        sandbox,
+        "CREATE (h:Entity:File {path: 'api/main.py'}), (c:Entity:File {path: 'web/poll.ts'}) " +
+          "MERGE (handler:Endpoint {name: $handler}) " +
+          "MERGE (caller:Endpoint {name: $caller}) " +
+          "CREATE (h)-[:EXPOSES_ROUTE {line: 6}]->(handler), (c)-[:CALLS_ROUTE {line: 2}]->(caller)",
+        parsed,
+      );
+      const checked = this.execute(
+        sandbox,
+        "MATCH (f:File)-[c:CALLS_ROUTE]->(e:Endpoint) " +
+          "WHERE NOT EXISTS { MATCH (:Entity)-[:EXPOSES_ROUTE]->(e) } " +
+          "RETURN f.path AS caller, c.line AS line, e.name AS route",
+      );
+      return {
+        ...empty,
+        ...checked,
+        verdict: checked.envelope.rows.length > 0 ? "ACTION_REQUIRED" : "CLEAN",
+        handler_route: parsed.handler,
+        caller_route: parsed.caller,
+        engine_elapsed_ms: this.elapsed,
+        wall_elapsed_ms: performance.now() - this.started,
+      };
+    } finally {
+      if (!this.poisoned) sandbox.free?.();
+    }
   }
 
   private whatIf(request: WorkerRequest): EngineResult {

@@ -462,3 +462,24 @@ test('real R1 delta and live L1 invariant execute in Relate WASM without mutatin
     engine.dispose();
   }
 });
+
+test('fresh fixture source edits produce real WASM verdicts, including unsupported syntax', async () => {
+  const engine = makeEngine();
+  try {
+    const handler = readFileSync(resolve(root, 'judge-demo/fixture/api/main.py'), 'utf8');
+    const caller = readFileSync(resolve(root, 'judge-demo/fixture/web/poll.ts'), 'utf8');
+    const request = (handler, caller) => call(engine, 'fixture_edit', { fixture: { handler, caller } });
+    const fresh = handler.replace('get("/document-status")', 'post("/judge/new-status")');
+    const broken = await request(fresh, caller);
+    assert.equal(broken.verdict, 'ACTION_REQUIRED');
+    assert.deepEqual(broken.envelope.rows, [{ caller: 'web/poll.ts', line: 2, route: 'GET /document-status' }]);
+    const paired = await request(fresh, caller.replace('"/document-status"', '"/judge/new-status", { method: "POST" }'));
+    assert.equal(paired.verdict, 'CLEAN');
+    assert.equal(paired.handler_route, 'POST /judge/new-status');
+    const unsupported = await request(handler, caller.replace('"/document-status"', 'dynamicPath'));
+    assert.equal(unsupported.verdict, 'UNSUPPORTED');
+    assert.equal(unsupported.trace.length, 0);
+  } finally {
+    engine.dispose();
+  }
+});
