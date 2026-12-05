@@ -141,10 +141,12 @@ async def evaluate(case, clones):
 
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", type=Path, default=CASES)
     parser.add_argument("--clones", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    cases = json.loads(CASES.read_text())["cases"]
+    manifest = args.manifest.read_bytes()
+    cases = json.loads(manifest)["cases"]
     results = []
     totals = defaultdict(Counter)
     errors = 0
@@ -177,7 +179,7 @@ async def main():
     args.output.write_text(
         json.dumps(
             {
-                "manifest_sha256": hashlib.sha256(CASES.read_bytes()).hexdigest(),
+                "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
                 "python": sys.version.split()[0],
                 "errors": errors,
                 "held_out_by_invariant": totals,
