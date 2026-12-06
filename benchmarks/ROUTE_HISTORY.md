@@ -11,12 +11,12 @@ The [manifest](route_history_cases.json) pins each parent, commit, path scope,
 and expected finding. The initial `judge-demo-v1` run missed all three server-only
 regressions and reported 30 false route findings across the three paired controls
 (due to unpropagated TypeScript URL constants, FastAPI subclass factories, and
-line-shifted unmatched calls). After fixing those three general gaps—cross-file
-TypeScript URL constant propagation, FastAPI/Starlette subclass factory
-resolution, and line-shift-tolerant orphan pairing—all six cases pass with zero
-false alarms. Because these cases informed those fixes, see
-[`CROSS_REPO.md`](CROSS_REPO.md) for additional external repositories, including
-three held out untouched after code freeze.
+line-shifted unmatched calls). Fixing cross-file TypeScript URL constant
+propagation, FastAPI/Starlette subclass factory resolution, and
+line-shift-tolerant orphan pairing brought all six cases to passing with zero
+false alarms. Those fixes were developed against these cases. See
+[`CROSS_REPO.md`](CROSS_REPO.md) for five other repositories tested afterward
+and three more run once after code freeze.
 
 | Upstream change | Expected caller and provider at the parent |
 | --- | --- |
