@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://www.youtube.com/watch?v=PEq7cq4-CAc"><strong>Short video</strong></a> ·
-  <a href="https://github.com/James-Begin/BlastRadius/releases/tag/judge-demo-v1"><strong>Native demo on source edits</strong></a> ·
+  <a href="https://github.com/James-Begin/BlastRadius/releases/tag/judge-demo-v2"><strong>Native demo on source edits</strong></a> ·
   <a href="https://github.com/neo4j-labs/llm-graph-builder/issues/1660"><strong>Upstream bug report</strong></a> ·
   <a href="https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&mode=diff&case=r1"><strong>Studio interactive replay</strong></a>
 </p>
@@ -50,14 +50,14 @@ R3 replays `f056d99`, a February 2025 security fix in [`neo4j-labs/llm-graph-bui
 
 On [SWE-bench Pro V2 HARD-51](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) (51 tasks × 3 replicates, 612 trials), the same agent with the same model and the official PatchReplay grader scores 81.0% with BlastRadius against 72.5% for the baseline agent. It also finishes sooner, times out less, and reads 926 tokens of context per query instead of 7,235. On 24 hand-written counterfactual patches the check flagged 14 of 16 that should be flagged, none of 8 benign ones, and the baseline store was byte-for-byte unchanged after every run. Methods and raw results: [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md).
 
-The [held-out `verify_diff` evaluation](benchmarks/VERIFY_DIFF.md) tests the gate
-directly on pinned historical changes and reports missed regressions and false alarms
-by invariant. A separate [route history evaluation](benchmarks/ROUTE_HISTORY.md)
-checks unseen Gradio and Open WebUI changes.
+Direct `verify_diff` evaluations against pinned upstream commits cover
+[OpenTelemetry Demo, FastAPI Full Stack, and LLM Graph Builder](benchmarks/VERIFY_DIFF.md),
+[Gradio and Open WebUI route changes](benchmarks/ROUTE_HISTORY.md), and
+[eight additional cross-stack and zero-touch repositories](benchmarks/CROSS_REPO.md).
 
 ## Try it
 
-Download and extract the [standalone judge bundle](https://github.com/James-Begin/BlastRadius/releases/download/judge-demo-v1/blastradius-judge.tar.gz).
+Download and extract the [standalone judge bundle](https://github.com/James-Begin/BlastRadius/releases/download/judge-demo-v2/blastradius-judge.tar.gz).
 From its extracted directory, run:
 
 ```sh

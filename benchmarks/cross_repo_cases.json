@@ -1,0 +1,146 @@
+{
+  "method": "Cross-stack route and Protobuf contract cases across five upstream repositories (chroma-core/chroma, marimo-team/marimo, onyx-dot-app/onyx, Significant-Gravitas/AutoGPT, usememos/memos). Each counterfactual applies only the server or schema slice of a real upstream pull request; each paired control applies the complete landed commit.",
+  "cases": [
+    {
+      "id": "chroma-crn-server-only",
+      "cohort": "cross-repo counterfactual",
+      "repository": "chroma-core/chroma",
+      "clone": "chroma",
+      "parent": "0d511ea7c71c381a1d94621f332d13cad5998c93",
+      "commit": "de23e66316caa9edbc571427c9d9e617a8abf458",
+      "paths": [
+        "rust/frontend/src/server.rs"
+      ],
+      "why": "Upstream PR #8032 removes GET /api/v2/collections/{crn} from the Rust Axum server while clients/new-js/packages/chromadb/src/api/sdk.gen.ts still calls it.",
+      "expected": {
+        "ORPHANED_ROUTE": [
+          "clients/new-js/packages/chromadb/src/api/sdk.gen.ts",
+          "GET /api/v2/collections/{crn}"
+        ]
+      }
+    },
+    {
+      "id": "chroma-crn-paired",
+      "cohort": "cross-repo paired",
+      "repository": "chroma-core/chroma",
+      "clone": "chroma",
+      "parent": "0d511ea7c71c381a1d94621f332d13cad5998c93",
+      "commit": "de23e66316caa9edbc571427c9d9e617a8abf458",
+      "why": "Full upstream PR #8032 removes GET /api/v2/collections/{crn} from both the Rust Axum server and the generated TypeScript SDK.",
+      "expected": {}
+    },
+    {
+      "id": "marimo-stdin-server-only",
+      "cohort": "cross-repo counterfactual",
+      "repository": "marimo-team/marimo",
+      "clone": "marimo",
+      "parent": "bf94ec8053a7fb0a4d6779d987be153cf54801a5",
+      "commit": "3c92173fd2a405b4ca04421949375acb0c83dd24",
+      "paths": [
+        "marimo/_server/api/endpoints/editing.py"
+      ],
+      "why": "Upstream PR #11833 removes POST /api/kernel/stdin from the Python Starlette router while frontend/src/core/network/requests-network.ts still calls it.",
+      "expected": {
+        "ORPHANED_ROUTE": [
+          "frontend/src/core/network/requests-network.ts",
+          "POST /api/kernel/stdin"
+        ]
+      }
+    },
+    {
+      "id": "marimo-stdin-paired",
+      "cohort": "cross-repo paired",
+      "repository": "marimo-team/marimo",
+      "clone": "marimo",
+      "parent": "bf94ec8053a7fb0a4d6779d987be153cf54801a5",
+      "commit": "3c92173fd2a405b4ca04421949375acb0c83dd24",
+      "why": "Full upstream PR #11833 removes POST /api/kernel/stdin from server, frontend client, and tests together.",
+      "expected": {}
+    },
+    {
+      "id": "onyx-skills-server-only",
+      "cohort": "cross-repo counterfactual",
+      "repository": "onyx-dot-app/onyx",
+      "clone": "onyx",
+      "parent": "c0e0573d15efb0b876978dec58a7c6f143e16820",
+      "commit": "b1aabf498a24476427c1dff7225302013e684019",
+      "paths": [
+        "backend/onyx/main.py",
+        "backend/onyx/server/features/skill/api.py"
+      ],
+      "why": "Upstream PR #18710 moves FastAPI routes from /skills to /plugins while Next.js hooks and web/src/lib/skills/api.ts still call /api/skills through SWR_KEYS and Nginx rewrite.",
+      "expected": {
+        "ORPHANED_ROUTE": [
+          "web/src/lib/skills/api.ts",
+          "/skills/"
+        ]
+      }
+    },
+    {
+      "id": "onyx-skills-paired",
+      "cohort": "cross-repo paired",
+      "repository": "onyx-dot-app/onyx",
+      "clone": "onyx",
+      "parent": "c0e0573d15efb0b876978dec58a7c6f143e16820",
+      "commit": "b1aabf498a24476427c1dff7225302013e684019",
+      "why": "Full upstream PR #18710 migrates FastAPI routes, SWR_KEYS, Next.js callers, and integration tests to /plugins together.",
+      "expected": {}
+    },
+    {
+      "id": "autogpt-email-server-only",
+      "cohort": "cross-repo counterfactual",
+      "repository": "Significant-Gravitas/AutoGPT",
+      "clone": "autogpt",
+      "parent": "a889331e8923dafc2d728d1bfb3962d03f5047b3",
+      "commit": "ac418ff91ec5015827806d06e29b2445c48eca9b",
+      "paths": [
+        "autogpt_platform/backend/backend/api/features/user/routes.py"
+      ],
+      "why": "Upstream PR #15686 removes POST /auth/user/email from the FastAPI user router while BackendAPI.updateUserEmail and routes_test.py still call it.",
+      "expected": {
+        "ORPHANED_ROUTE": [
+          "autogpt_platform/frontend/src/lib/autogpt-server-api/client.ts",
+          "POST /auth/user/email"
+        ]
+      }
+    },
+    {
+      "id": "autogpt-email-paired",
+      "cohort": "cross-repo paired",
+      "repository": "Significant-Gravitas/AutoGPT",
+      "clone": "autogpt",
+      "parent": "a889331e8923dafc2d728d1bfb3962d03f5047b3",
+      "commit": "ac418ff91ec5015827806d06e29b2445c48eca9b",
+      "why": "Full upstream PR #15686 removes POST /auth/user/email from the FastAPI router, TypeScript client, and tests together.",
+      "expected": {}
+    },
+    {
+      "id": "memos-proto-schema-only",
+      "cohort": "cross-repo counterfactual",
+      "repository": "usememos/memos",
+      "clone": "memos",
+      "parent": "b1fa9aefcc22fde5774b7f6cf0b3e19fc67acc6e",
+      "commit": "af38e75e2dfd0ddd5b685614bd9ec4aafd46306a",
+      "paths": [
+        "proto/api/v1/ai_service.proto",
+        "proto/api/ai_service.proto"
+      ],
+      "why": "Schema-only slice of upstream PR #6447 removing proto/api/v1/ai_service.proto while Go generated and server files still import memos.api.v1.",
+      "expected": {
+        "ORPHANED_CONTRACT": [
+          "memos.api.v1"
+        ]
+      }
+    },
+    {
+      "id": "memos-proto-paired",
+      "cohort": "cross-repo paired",
+      "repository": "usememos/memos",
+      "clone": "memos",
+      "parent": "b1fa9aefcc22fde5774b7f6cf0b3e19fc67acc6e",
+      "commit": "af38e75e2dfd0ddd5b685614bd9ec4aafd46306a",
+      "why": "Full upstream PR #6447 migrates all proto definitions, generated Go/TS code, and consumers from memos.api.v1 to memos.api.",
+      "expected": {}
+    }
+  ]
+}

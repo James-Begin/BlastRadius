@@ -32,6 +32,7 @@ from .indexer import (
     _literal,
     _parse_python_ast,
     _parse_ts_content,
+    _proxy_strip_prefixes,
     _resolve_js,
     _resolve_python,
     _strip_comments_keep_strings,
@@ -978,13 +979,18 @@ def _services(ctx: _Context) -> None:
                 raw_vol_src = None
                 if isinstance(vol, ScalarNode):
                     host_part = vol.value.split(":", 1)[0].strip()
-                    if host_part.startswith((".", "/")) or "/" in host_part:
-                        raw_vol_src = host_part
+                    expanded_host = _expand_compose_path(host_part, env_map)
+                    if expanded_host and (
+                        expanded_host.startswith((".", "/")) or "/" in expanded_host
+                    ):
+                        raw_vol_src = expanded_host
                 elif isinstance(vol, MappingNode):
                     vol_type = (_scalar(_yaml_value(vol, "type")) or "bind").lower()
                     if vol_type == "bind":
-                        raw_vol_src = _scalar(_yaml_value(vol, "source"))
-                vol_rel = _relative(file, _expand_compose_path(raw_vol_src, env_map))
+                        raw_vol_src = _expand_compose_path(
+                            _scalar(_yaml_value(vol, "source")), env_map
+                        )
+                vol_rel = _relative(file, raw_vol_src)
                 if vol_rel is not None and vol_rel != compose_root:
                     if vol_rel in ctx.sources:
                         explicit_files.append((service, vol_rel))
@@ -1361,6 +1367,7 @@ def _env_wrappers_and_settings(ctx: _Context) -> None:
 
 
 def _scope_http(ctx: _Context) -> None:
+    strip_prefixes = _proxy_strip_prefixes(ctx.sources)
     providers: dict[tuple[str, str], list[tuple[str, str, str | None, str]]] = defaultdict(list)
     aggregate_targets: dict[tuple[str, str], set[str]] = defaultdict(set)
     calls = []
@@ -1412,6 +1419,18 @@ def _scope_http(ctx: _Context) -> None:
         candidates = exact or all_candidates
         origin = endpoint.properties.get("origin")
         resolution, confidence = "method-path", "heuristic"
+        if not origin and not all_candidates and strip_prefixes:
+            for pref in strip_prefixes:
+                if path == pref or path.startswith(pref + "/"):
+                    stripped = path[len(pref) :] or "/"
+                    stripped_canon = _canonical_route_path(stripped)
+                    if providers[method, stripped_canon]:
+                        canon = stripped_canon
+                        all_candidates = list(set(providers[method, stripped_canon]))
+                        exact = [c for c in all_candidates if c[3] == stripped]
+                        candidates = exact or all_candidates
+                        resolution = "proxy-strip-prefix"
+                        break
         if origin:
             try:
                 host = urlsplit(origin).hostname
@@ -1562,7 +1581,28 @@ def _resolve_prefix_expr(
                 for target in binding.files:
                     if (target, binding.name) in module_consts:
                         found.add(module_consts[target, binding.name])
-        return next(iter(found)) if len(found) == 1 else None
+        if len(found) == 1:
+            return next(iter(found))
+        # Fall back to an enclosing function parameter's string literal default (e.g. base_url="").
+        cur = ctx.parents.get(file, {}).get(id(node))
+        while cur is not None:
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                pos_args = [*cur.args.posonlyargs, *cur.args.args]
+                defaults = list(cur.args.defaults)
+                offset = len(pos_args) - len(defaults)
+                for idx, arg in enumerate(pos_args):
+                    if arg.arg == node.id and idx >= offset:
+                        lit_default = _literal(defaults[idx - offset])
+                        if lit_default is not None:
+                            return lit_default
+                for arg, kw_def in zip(cur.args.kwonlyargs, cur.args.kw_defaults, strict=False):
+                    if arg.arg == node.id and kw_def is not None:
+                        lit_default = _literal(kw_def)
+                        if lit_default is not None:
+                            return lit_default
+                break
+            cur = ctx.parents.get(file, {}).get(id(cur))
+        return None
     if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
         base_name = node.value.id
         attr = node.attr
@@ -1598,23 +1638,90 @@ def _mounted_routes(ctx: _Context) -> None:
         list
     )
     handled: set[tuple[str, int]] = set()
+    base_app_factories = {"FastAPI", "Flask"}
+    base_router_factories = {"APIRouter", "Blueprint"}
+    local_factories: dict[str, dict[str, bool]] = {}
     for file, buckets in ctx.py_buckets.items():
-        factories = {"FastAPI", "APIRouter", "Flask", "Blueprint"}
+        fmap: dict[str, bool] = {
+            "FastAPI": True,
+            "Flask": True,
+            "APIRouter": False,
+            "Blueprint": False,
+        }
         for node in buckets.imports:
             if isinstance(node, ast.ImportFrom) and node.module in {"fastapi", "flask"}:
-                factories.update(
-                    a.asname or a.name
-                    for a in node.names
-                    if a.name in {"FastAPI", "APIRouter", "Flask", "Blueprint"}
-                )
+                for alias in node.names:
+                    if alias.name in base_app_factories:
+                        fmap[alias.asname or alias.name] = True
+                    elif alias.name in base_router_factories:
+                        fmap[alias.asname or alias.name] = False
+        local_factories[file] = fmap
+
+    class_factories: dict[tuple[str, str], bool] = {}
+
+    def _resolve_factory_kind(file: str, dotted: str) -> bool | None:
+        if not dotted:
+            return None
+        fmap = local_factories.get(file, {})
+        if dotted in fmap:
+            return fmap[dotted]
+        if "." in dotted:
+            head, _, tail = dotted.partition(".")
+            if head in {"fastapi", "flask"} and "." not in tail:
+                if tail in base_app_factories:
+                    return True
+                if tail in base_router_factories:
+                    return False
+            found_kinds: set[bool] = set()
+            for binding in ctx.bindings[file]:
+                if binding.namespace and dotted.startswith(binding.alias + "."):
+                    wanted = dotted[len(binding.alias) + 1 :]
+                    for target in binding.files:
+                        if (target, wanted) in class_factories:
+                            found_kinds.add(class_factories[target, wanted])
+            if len(found_kinds) == 1:
+                return next(iter(found_kinds))
+        leaf = dotted.split(".")[-1]
+        if leaf in fmap:
+            return fmap[leaf]
+        return None
+
+    for _ in range(8):
+        progressed = False
+        for file, buckets in ctx.py_buckets.items():
+            fmap = local_factories[file]
+            for binding in ctx.bindings[file]:
+                if not binding.namespace and binding.alias not in fmap:
+                    kinds = {
+                        class_factories[target, binding.name]
+                        for target in binding.files
+                        if (target, binding.name) in class_factories
+                    }
+                    if len(kinds) == 1:
+                        fmap[binding.alias] = next(iter(kinds))
+                        progressed = True
+            for cls in buckets.classes:
+                if (file, cls.name) in class_factories:
+                    continue
+                for base in cls.bases:
+                    kind = _resolve_factory_kind(file, _dotted(base))
+                    if kind is not None:
+                        class_factories[file, cls.name] = kind
+                        fmap[cls.name] = kind
+                        progressed = True
+                        break
+        if not progressed:
+            break
+
+    for file, buckets in ctx.py_buckets.items():
         for node in buckets.assigns:
             if not isinstance(node, (ast.Assign, ast.AnnAssign)) or not isinstance(
                 node.value, ast.Call
             ):
                 continue
             call = node.value
-            factory = _dotted(call.func).split(".")[-1]
-            if factory not in factories:
+            is_app = _resolve_factory_kind(file, _dotted(call.func))
+            if is_app is None:
                 continue
             prefix_node = next(
                 (k.value for k in call.keywords if k.arg in {"prefix", "url_prefix"}), None
@@ -1625,7 +1732,7 @@ def _mounted_routes(ctx: _Context) -> None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
                 if isinstance(target, ast.Name):
-                    objects[file, target.id] = (prefix, factory in {"FastAPI", "Flask"})
+                    objects[file, target.id] = (prefix, is_app)
     base_lines = {
         (edge.source.removeprefix("File:"), edge.properties.get("line"))
         for edge in ctx.graph.edges
@@ -1675,7 +1782,7 @@ def _mounted_routes(ctx: _Context) -> None:
                     )
                 )
                 path = _literal(path_node)
-                if not path or not path.startswith("/"):
+                if path is None or (path != "" and not path.startswith("/")):
                     continue
                 methods = [method] if method in METHODS else ["GET"]
                 declared = next((k.value for k in decorator.keywords if k.arg == "methods"), None)
@@ -1688,43 +1795,134 @@ def _mounted_routes(ctx: _Context) -> None:
                     methods = []
                 for verb in methods:
                     routes[key].append(_RouteRecord(file, symbol.id, verb, path, decorator.lineno))
+    mount_wrappers: dict[tuple[str, str], tuple[int, int, str | None]] = {}
+    for _ in range(3):
+        added_mw = False
+        for file, buckets in ctx.py_buckets.items():
+            for fn in buckets.funcs:
+                if (file, fn.name) in mount_wrappers:
+                    continue
+                pnames = [a.arg for a in fn.args.posonlyargs] + [a.arg for a in fn.args.args]
+                if len(pnames) < 2:
+                    continue
+                pidx = {name: i for i, name in enumerate(pnames)}
+                for sub in ast.walk(fn):
+                    if not isinstance(sub, ast.Call):
+                        continue
+                    if isinstance(sub.func, ast.Attribute) and sub.func.attr in {
+                        "include_router",
+                        "register_blueprint",
+                    }:
+                        app_n = _dotted(sub.func.value)
+                        r_node = (
+                            sub.args[0]
+                            if sub.args
+                            else next(
+                                (k.value for k in sub.keywords if k.arg in {"router", "blueprint"}),
+                                None,
+                            )
+                        )
+                        r_n = _dotted(r_node)
+                        if app_n in pidx and r_n in pidx and app_n != r_n:
+                            pref_kw = next(
+                                (k.arg for k in sub.keywords if k.arg in {"prefix", "url_prefix"}),
+                                "prefix",
+                            )
+                            mount_wrappers[file, fn.name] = (pidx[app_n], pidx[r_n], pref_kw)
+                            added_mw = True
+                            break
+                    else:
+                        callee_dotted = _dotted(sub.func)
+                        mw_sig = mount_wrappers.get((file, callee_dotted))
+                        if mw_sig is None:
+                            for binding in ctx.bindings[file]:
+                                if binding.alias == callee_dotted and not binding.namespace:
+                                    for target in binding.files:
+                                        if (target, binding.name) in mount_wrappers:
+                                            mw_sig = mount_wrappers[target, binding.name]
+                                            break
+                        if mw_sig is not None:
+                            a_i, r_i, p_kw = mw_sig
+                            if len(sub.args) > max(a_i, r_i):
+                                app_n = _dotted(sub.args[a_i])
+                                r_n = _dotted(sub.args[r_i])
+                                if app_n in pidx and r_n in pidx and app_n != r_n:
+                                    mount_wrappers[file, fn.name] = (
+                                        pidx[app_n],
+                                        pidx[r_n],
+                                        p_kw,
+                                    )
+                                    added_mw = True
+                                    break
+        if not added_mw:
+            break
     incoming = set()
     for file, buckets in ctx.py_buckets.items():
         for node in buckets.calls:
-            if not isinstance(node.func, ast.Attribute):
-                continue
-            operation = node.func.attr
-            if operation not in {"include_router", "register_blueprint", "mount"}:
-                continue
-            parent = resolve(file, _dotted(node.func.value))
-            index = 1 if operation == "mount" else 0
-            child_node = (
-                node.args[index]
-                if len(node.args) > index
-                else next(
-                    (k.value for k in node.keywords if k.arg in {"router", "blueprint", "app"}),
-                    None,
+            if isinstance(node.func, ast.Attribute) and node.func.attr in {
+                "include_router",
+                "register_blueprint",
+                "mount",
+            }:
+                operation = node.func.attr
+                parent = resolve(file, _dotted(node.func.value))
+                index = 1 if operation == "mount" else 0
+                child_node = (
+                    node.args[index]
+                    if len(node.args) > index
+                    else next(
+                        (k.value for k in node.keywords if k.arg in {"router", "blueprint", "app"}),
+                        None,
+                    )
                 )
-            )
-            child = resolve(file, _dotted(child_node))
+                child = resolve(file, _dotted(child_node))
+                if parent is None or child is None:
+                    ctx.warn(f"Unresolved router mount: {file}:{node.lineno}")
+                    continue
+                if operation == "mount":
+                    prefix_node = (
+                        node.args[0]
+                        if node.args
+                        else next((k.value for k in node.keywords if k.arg == "path"), None)
+                    )
+                else:
+                    prefix_node = next(
+                        (k.value for k in node.keywords if k.arg in {"prefix", "url_prefix"}), None
+                    )
+                prefix = _resolve_prefix_expr(
+                    ctx, file, prefix_node, module_consts, class_consts, instances
+                )
+                override = operation == "register_blueprint" and prefix_node is not None
+                mounts[parent].append((child, prefix, override))
+                incoming.add(child)
+                continue
+            if not mount_wrappers:
+                continue
+            callee_dotted = _dotted(node.func)
+            mw_sig = mount_wrappers.get((file, callee_dotted))
+            if mw_sig is None:
+                for binding in ctx.bindings[file]:
+                    if binding.alias == callee_dotted and not binding.namespace:
+                        for target in binding.files:
+                            if (target, binding.name) in mount_wrappers:
+                                mw_sig = mount_wrappers[target, binding.name]
+                                break
+            if mw_sig is None:
+                continue
+            a_i, r_i, _ = mw_sig
+            app_node = node.args[a_i] if len(node.args) > a_i else None
+            router_node = node.args[r_i] if len(node.args) > r_i else None
+            parent = resolve(file, _dotted(app_node))
+            child = resolve(file, _dotted(router_node))
             if parent is None or child is None:
-                ctx.warn(f"Unresolved router mount: {file}:{node.lineno}")
                 continue
-            if operation == "mount":
-                prefix_node = (
-                    node.args[0]
-                    if node.args
-                    else next((k.value for k in node.keywords if k.arg == "path"), None)
-                )
-            else:
-                prefix_node = next(
-                    (k.value for k in node.keywords if k.arg in {"prefix", "url_prefix"}), None
-                )
+            prefix_node = next(
+                (k.value for k in node.keywords if k.arg in {"prefix", "url_prefix"}), None
+            )
             prefix = _resolve_prefix_expr(
                 ctx, file, prefix_node, module_consts, class_consts, instances
             )
-            override = operation == "register_blueprint" and prefix_node is not None
-            mounts[parent].append((child, prefix, override))
+            mounts[parent].append((child, prefix, False))
             incoming.add(child)
     output: list[tuple[_RouteRecord, str]] = []
 
@@ -1742,7 +1940,11 @@ def _mounted_routes(ctx: _Context) -> None:
             ctx.warn(f"Unresolved mounted router prefix: {key[0]}")
             return
         combined = prefix + local
-        output.extend((route, combined + route.path) for route in routes[key])
+        output.extend(
+            (route, combined + route.path)
+            for route in routes[key]
+            if (combined + route.path).startswith("/")
+        )
         for child, mount_prefix, child_override in mounts[key]:
             if mount_prefix is None:
                 ctx.warn(f"Unresolved mounted router prefix: {key[0]}")
@@ -1783,6 +1985,145 @@ def _mounted_routes(ctx: _Context) -> None:
             resolution="static-router-mount",
             extractor="advanced",
         )
+    resolved_prefix_warnings = {
+        f"Unresolved route prefix: {route.file}:{route.line}" for route, _ in output
+    }
+    if resolved_prefix_warnings:
+        ctx.graph.warnings = [w for w in ctx.graph.warnings if w not in resolved_prefix_warnings]
+
+
+def _mounted_ts_routes(ctx: _Context) -> None:
+    """Propagate Express/Koa/Hono `app.use('/prefix', childRouter)` mount prefixes."""
+    ts_route_edges: dict[str, list[Edge]] = defaultdict(list)
+    for edge in ctx.graph.edges:
+        if edge.type == "EXPOSES_ROUTE" and edge.source.startswith("File:"):
+            fpath = edge.source.removeprefix("File:")
+            if Path(fpath).suffix.lower() in JS_SUFFIXES:
+                ts_route_edges[fpath].append(edge)
+    if not ts_route_edges:
+        return
+    mounts: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    incoming: set[str] = set()
+    for file, tree in ctx.ts.items():
+        src = ctx.sources[file]
+        if ".use(" not in src:
+            continue
+        content = src.encode("utf-8")
+        imported_files: dict[str, str] = {}
+        for stmt in tree.root_node.named_children:
+            if stmt.type != "import_statement":
+                continue
+            mod = _ts_string(stmt.child_by_field_name("source"), content)
+            if not mod:
+                continue
+            targets = _resolve_js(
+                _Import(file, mod, stmt.start_point.row + 1),
+                ctx.sources,
+                ctx.tsconfigs,
+                ctx.workspace_pkgs,
+            )
+            if len(targets) != 1:
+                continue
+            tfile = targets[0]
+            for ch in stmt.named_children:
+                if ch.type != "import_clause":
+                    continue
+                for alias in ch.named_children:
+                    if alias.type == "identifier":
+                        imported_files[_ts_text(alias, content)] = tfile
+                    elif alias.type == "named_imports":
+                        for spec in alias.named_children:
+                            orig = spec.child_by_field_name("name")
+                            bound = spec.child_by_field_name("alias") or orig
+                            if bound:
+                                imported_files[_ts_text(bound, content)] = tfile
+        if not imported_files:
+            continue
+        for node in _ts_nodes(tree):
+            if node.type != "call_expression":
+                continue
+            fn = node.child_by_field_name("function")
+            if fn is None or fn.type != "member_expression":
+                continue
+            if _ts_text(fn.child_by_field_name("property"), content) != "use":
+                continue
+            args_node = node.child_by_field_name("arguments")
+            args = args_node.named_children if args_node else []
+            if len(args) < 2:
+                continue
+            pref = _ts_string(args[0], content)
+            if not pref or not pref.startswith("/"):
+                continue
+            pref = "" if pref == "/" else pref.rstrip("/")
+            if not pref:
+                continue
+            for arg in args[1:]:
+                if arg.type == "identifier":
+                    tfile = imported_files.get(_ts_text(arg, content))
+                    if tfile and tfile != file:
+                        pair = (tfile, pref)
+                        if pair not in mounts[file]:
+                            mounts[file].append(pair)
+                        incoming.add(tfile)
+    if not incoming:
+        return
+    file_prefixes: dict[str, set[str]] = defaultdict(set)
+
+    def _walk_ts(cur: str, pref: str, visited: set[str]) -> None:
+        if cur in visited or len(visited) > 16:
+            return
+        for child, seg in mounts.get(cur, ()):
+            combined = pref + seg
+            file_prefixes[child].add(combined)
+            _walk_ts(child, combined, visited | {cur})
+
+    for root_file in sorted(mounts):
+        if root_file not in incoming:
+            _walk_ts(root_file, "", set())
+    mounted_files = {f for f, prefs in file_prefixes.items() if prefs and f in ts_route_edges}
+    if not mounted_files:
+        return
+    kept = [
+        e
+        for e in ctx.graph.edges
+        if not (
+            e.type == "EXPOSES_ROUTE"
+            and e.source.startswith("File:")
+            and e.source.removeprefix("File:") in mounted_files
+        )
+    ]
+    ctx.graph.remove_edges("EXPOSES_ROUTE")
+    for e in kept:
+        ctx.graph.add_edge(e.source, e.type, e.target, **e.properties)
+    for fpath in sorted(mounted_files):
+        for orig_edge in ts_route_edges[fpath]:
+            ep_node = ctx.graph.nodes.get(orig_edge.target)
+            if ep_node is None:
+                continue
+            verb = ep_node.properties.get("method")
+            rpath = ep_node.properties.get("path")
+            if not verb or not rpath:
+                continue
+            for pref in sorted(file_prefixes[fpath]):
+                full_path = pref if rpath == "/" else (pref + rpath)
+                new_ep = ctx.graph.add_node(
+                    "Endpoint",
+                    f"{verb} {full_path}",
+                    name=f"{verb} {full_path}",
+                    method=verb,
+                    path=full_path,
+                )
+                ctx.graph.add_edge(
+                    orig_edge.source,
+                    "EXPOSES_ROUTE",
+                    new_ep,
+                    **{
+                        **orig_edge.properties,
+                        "evidence": f"{verb} {full_path}",
+                        "resolution": "static-router-mount",
+                        "extractor": "advanced",
+                    },
+                )
 
 
 def _route_symbols(ctx: _Context) -> None:
@@ -2591,6 +2932,8 @@ def _proto_contracts(ctx: _Context) -> None:
                 ),
                 "",
             )
+        go_pkg_m = re.search(r'\boption\s+go_package\s*=\s*"([^"]+)"', source)
+        go_package = go_pkg_m.group(1).split(";")[0].strip().rstrip("/") if go_pkg_m else ""
         packages[file] = package
         for node in _ts_nodes(tree):
             if node.type not in {"message", "service"}:
@@ -2628,6 +2971,7 @@ def _proto_contracts(ctx: _Context) -> None:
                 short_name=name,
                 kind=f"proto_{node.type}",
                 package=package,
+                go_package=go_package,
                 file=file,
                 scope="protobuf-package",
             )
@@ -2836,7 +3180,62 @@ def _generated_references(
                     confidence="generated-type-name",
                 )
     for file, tree in ctx.ts.items():
-        content = ctx.sources[file].encode()
+        src_text = ctx.sources[file]
+        content = src_text.encode()
+        head_lines = "\n".join(src_text.splitlines()[:25])
+        proto_hint = ""
+        if pkg_m := re.search(
+            r'\bexport\s+const\s+protobufPackage\s*=\s*["\']([^"\']+)["\']', head_lines
+        ):
+            if pkg_m.group(1).lower() in packages:
+                proto_hint = pkg_m.group(1)
+        if not proto_hint and re.search(
+            r"(?:protoc-gen-|generated by|do not edit)", head_lines, re.I
+        ):
+            if src_m := re.search(r"\b([A-Za-z0-9_.-]+)\.proto\b", head_lines):
+                if src_m.group(1) in stems:
+                    proto_hint = src_m.group(1)
+        if proto_hint:
+            seen_gen_targets: set[str] = set()
+            for stmt in tree.root_node.named_children:
+                inner = stmt
+                if stmt.type == "export_statement":
+                    inner = next(
+                        (
+                            ch
+                            for ch in stmt.named_children
+                            if ch.type
+                            in {
+                                "interface_declaration",
+                                "type_alias_declaration",
+                                "class_declaration",
+                                "lexical_declaration",
+                            }
+                        ),
+                        None,
+                    )
+                if inner is None:
+                    continue
+                decl_nodes = (
+                    [ch for ch in inner.named_children if ch.type == "variable_declarator"]
+                    if inner.type == "lexical_declaration"
+                    else [inner]
+                )
+                for dnode in decl_nodes:
+                    nm = dnode.child_by_field_name("name")
+                    if nm is None:
+                        continue
+                    target = contract(_ts_text(nm, content), proto_hint)
+                    if target and target not in seen_gen_targets:
+                        seen_gen_targets.add(target)
+                        ctx.usage(
+                            file,
+                            dnode.start_point.row + 1,
+                            "READS_CONTRACT",
+                            target,
+                            "generated protobuf binding",
+                            confidence="generated-type-name",
+                        )
         aliases, namespaces = {}, {}
         for node in _ts_nodes(tree):
             if node.type != "import_statement":
@@ -2900,11 +3299,121 @@ def _generated_references(
         ".ex",
         ".exs",
     }
+
+    def _go_pkg_matches(import_path: str, go_pkg: str, proto_pkg: str) -> bool:
+        imp = import_path.strip().rstrip("/").lower()
+        gp = go_pkg.strip().rstrip("/").lower()
+        if gp:
+            if imp == gp or imp.endswith("/" + gp):
+                return True
+            if imp.endswith("connect"):
+                parent_imp = posixpath.dirname(imp)
+                if parent_imp == gp or parent_imp.endswith("/" + gp):
+                    return True
+            return False
+        if proto_pkg:
+            pp_slash = proto_pkg.lower().replace(".", "/")
+            return (
+                imp == pp_slash
+                or imp.endswith("/" + pp_slash)
+                or imp.endswith("/" + proto_pkg.lower())
+            )
+        return True
+
+    def _go_contract_for_pkg(name: str, import_path: str) -> str | None:
+        clean = re.sub(r"(?:Stub|Servicer|Client|Server|Handler)$", "", name)
+        if clean.startswith("New"):
+            clean = clean[3:]
+        choices = {
+            c
+            for c in by_short.get(clean, set())
+            if _go_pkg_matches(
+                import_path,
+                ctx.graph.nodes[c].properties.get("go_package", ""),
+                ctx.graph.nodes[c].properties.get("package", ""),
+            )
+        }
+        return next(iter(choices)) if len(choices) == 1 else None
+
+    go_import_spec_re = re.compile(r'(?:^|[\n;(])\s*(?:([A-Za-z_]\w*)\s+)?"([^"\n]+)"')
     for file, source in ctx.sources.items():
         suffix = Path(file).suffix.lower()
         if suffix not in polyglot_proto_suffixes or file.endswith(
             (".pb.go", ".pb.cc", ".pb.h", ".g.cs")
         ):
+            continue
+        if suffix == ".go":
+            head = "\n".join(source.splitlines()[:10])
+            is_gen_go = bool(
+                re.search(r"Code generated.*DO NOT EDIT", head, re.I)
+            ) or file.endswith((".pb.gw.go", ".connect.go"))
+            if not is_gen_go and "import" not in source:
+                continue
+            uncommented = _strip_comments_keep_strings(source, c_style=True, hash_style=False)
+            go_proto_pkgs: dict[str, str] = {}
+            for imp_m in re.finditer(r"\bimport\s*(?:\([\s\S]*?\)|[^\n;]+)", uncommented):
+                imp_body = re.sub(r"^import\s*", "", imp_m.group(0))
+                for spec in go_import_spec_re.finditer(imp_body):
+                    explicit_alias, imp_path = spec.group(1), spec.group(2)
+                    if explicit_alias in {"_", "."} or not generated(imp_path):
+                        continue
+                    alias = explicit_alias or imp_path.rstrip("/").rsplit("/", 1)[-1]
+                    if alias and re.fullmatch(r"[A-Za-z_]\w*", alias):
+                        go_proto_pkgs[alias] = imp_path
+            file_dir = posixpath.dirname(file)
+            same_pkg_contracts = (
+                {
+                    c
+                    for cs in by_short.values()
+                    for c in cs
+                    if _go_pkg_matches(
+                        file_dir,
+                        ctx.graph.nodes[c].properties.get("go_package", ""),
+                        ctx.graph.nodes[c].properties.get("package", ""),
+                    )
+                }
+                if is_gen_go and file_dir
+                else set()
+            )
+            if not go_proto_pkgs and not same_pkg_contracts:
+                continue
+            sanitized = re.sub(
+                r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`',
+                lambda match: "\n" * match.group().count("\n") or " ",
+                uncommented,
+            )
+            seen_targets: set[str] = set()
+            if go_proto_pkgs:
+                for match in re.finditer(r"(?<!\.)\b([A-Za-z_]\w*)\.([A-Z]\w*)\b", sanitized):
+                    imp_path = go_proto_pkgs.get(match.group(1))
+                    if not imp_path:
+                        continue
+                    target = _go_contract_for_pkg(match.group(2), imp_path)
+                    if target and target not in seen_targets:
+                        seen_targets.add(target)
+                        line = sanitized[: match.start()].count("\n") + 1
+                        ctx.usage(
+                            file,
+                            line,
+                            "READS_CONTRACT",
+                            target,
+                            "references generated protobuf type",
+                            confidence="generated-type-name",
+                        )
+            if same_pkg_contracts:
+                for match in re.finditer(r"\b([A-Z]\w*)\b", sanitized):
+                    target = _go_contract_for_pkg(match.group(1), file_dir)
+                    if target and target in same_pkg_contracts and target not in seen_targets:
+                        seen_targets.add(target)
+                        line = sanitized[: match.start()].count("\n") + 1
+                        ctx.usage(
+                            file,
+                            line,
+                            "READS_CONTRACT",
+                            target,
+                            "references generated protobuf type",
+                            confidence="generated-type-name",
+                        )
             continue
         # This coverage is explicitly name/provenance based, not a language call graph.
         c_style = suffix not in {".rb", ".ex", ".exs"}
@@ -2931,7 +3440,7 @@ def _generated_references(
             lambda match: "\n" * match.group().count("\n") or " ",
             uncommented,
         )
-        seen_targets: set[str] = set()
+        seen_targets = set()
         for match in re.finditer(r"\b([A-Z]\w*)\b", sanitized):
             target = contract(match.group(1))
             if target and target not in seen_targets:
@@ -3013,6 +3522,7 @@ def enrich_source_graph(
     _services(ctx)
     _env_wrappers_and_settings(ctx)
     _mounted_routes(ctx)
+    _mounted_ts_routes(ctx)
     _remove_projection(ctx, {"env", "http"})
     _scope_environment(ctx)
     _scope_http(ctx)
