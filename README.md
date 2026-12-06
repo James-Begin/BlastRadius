@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://www.youtube.com/watch?v=PEq7cq4-CAc"><strong>Short video</strong></a> ·
-  <a href="https://github.com/James-Begin/BlastRadius/releases/tag/judge-demo-v1"><strong>Native demo on source edits</strong></a> ·
+  <a href="https://github.com/James-Begin/BlastRadius/releases/tag/judge-demo-v2"><strong>Native demo on source edits</strong></a> ·
   <a href="https://github.com/neo4j-labs/llm-graph-builder/issues/1660"><strong>Upstream bug report</strong></a> ·
   <a href="https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&mode=diff&case=r1"><strong>Studio interactive replay</strong></a>
 </p>
@@ -57,7 +57,7 @@ Direct `verify_diff` evaluations against pinned upstream commits cover
 
 ## Try it
 
-Download and extract the [standalone judge bundle](https://github.com/James-Begin/BlastRadius/releases/download/judge-demo-v1/blastradius-judge.tar.gz).
+Download and extract the [standalone judge bundle](https://github.com/James-Begin/BlastRadius/releases/download/judge-demo-v2/blastradius-judge.tar.gz).
 From its extracted directory, run:
 
 ```sh
