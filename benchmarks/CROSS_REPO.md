@@ -1,25 +1,22 @@
-# Cross-repo and zero-touch gate evaluation
+# Additional repository evaluations
 
-This evaluation checks `verify_diff(transactional=true)` across eight additional
-upstream repositories beyond the original `verify_diff` and Gradio / Open WebUI
-suites. Every case uses a detached worktree at the upstream parent, runs the
-real index, stages the Git diff, runs the MCP gate over stdio, and verifies the
-baseline `.rl` SHA-256 before and after.
+These runs check `verify_diff(transactional=true)` on eight upstream
+repositories outside `VERIFY_DIFF.md` and `ROUTE_HISTORY.md`. Every case uses a
+detached worktree at the parent commit, builds a fresh index, stages the Git
+diff, calls the MCP gate over stdio, and verifies the baseline `.rl` SHA-256
+before and after.
 
-The cases are split into two cohorts:
+The first five repositories ([`cross_repo_cases.json`](cross_repo_cases.json),
+[`cross_repo_results.json`](cross_repo_results.json)) were used to find and fix
+extractor and scaling gaps across Rust Axum, `openapi-fetch`, exported
+TypeScript URL objects and fetch wrappers, Nginx proxy rewrites, TypeScript
+literal-union URLs, dotted `fastapi.testclient` imports, Go `go_package`
+Protobuf scoping, and large-graph transaction merges. The final three
+([`held_out_cases.json`](held_out_cases.json),
+[`held_out_results.json`](held_out_results.json)) were pinned from upstream
+diffs and run once after code freeze with no further edits.
 
-1. **Cross-stack expansion** ([`cross_repo_cases.json`](cross_repo_cases.json),
-   [`cross_repo_results.json`](cross_repo_results.json)): five repositories that
-   informed general extractor and scaling fixes (Rust Axum routes, `openapi-fetch`
-   clients, exported TypeScript URL objects and fetch wrappers, Nginx proxy
-   prefix rewrites, TypeScript literal-union URL expansion, dotted
-   `fastapi.testclient` imports, Go `go_package`-scoped Protobuf references, and
-   removing unconditional `OWNS_FILE` / `IMPORTS_PKG` re-merges on large graphs).
-2. **Zero-touch blind run** ([`held_out_cases.json`](held_out_cases.json),
-   [`held_out_results.json`](held_out_results.json)): three repositories pinned
-   from upstream diffs and run once after code freeze with no subsequent tuning.
-
-## Cross-stack expansion (5 repositories, 10 cases)
+## Five cross-stack repositories (10 cases)
 
 | Repository & PR | Stack / invariant | Server or schema slice | Full upstream commit |
 | --- | --- | --- | --- |
@@ -31,7 +28,7 @@ The cases are split into two cohorts:
 
 All ten runs returned `errors: 0` and preserved the baseline SHA-256.
 
-## Zero-touch blind run after code freeze (3 repositories, 6 cases)
+## Three repositories run after code freeze (6 cases)
 
 | Repository & PR | Stack | Server-only slice | Full upstream commit | Why `ORPHANED_ROUTE` missed |
 | --- | --- | --- | --- | --- |

@@ -53,7 +53,7 @@ On [SWE-bench Pro V2 HARD-51](https://huggingface.co/datasets/ScaleAI/SWE-bench_
 Direct `verify_diff` evaluations against pinned upstream commits cover
 [OpenTelemetry Demo, FastAPI Full Stack, and LLM Graph Builder](benchmarks/VERIFY_DIFF.md),
 [Gradio and Open WebUI route changes](benchmarks/ROUTE_HISTORY.md), and
-[eight additional cross-stack and zero-touch repositories](benchmarks/CROSS_REPO.md).
+[eight additional upstream repositories](benchmarks/CROSS_REPO.md).
 
 ## Try it
 

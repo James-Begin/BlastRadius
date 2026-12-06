@@ -20,9 +20,9 @@ on defaulted env reads, deleted files, and generic method names (`cancel`,
 `finally`). The results below reflect the updated gate after fixing those four
 general extractor and diff-scoping gaps (Compose service-scoped env checks,
 defaulted env tracking, generated TypeScript proto bindings, and live-caller
-symbol scoping). Because these cases informed those fixes, a separate
-[cross-repo and zero-touch evaluation](CROSS_REPO.md) tests additional
-repositories, including three held out strictly untouched after code freeze.
+symbol scoping). Those fixes were developed against these cases. See
+[`CROSS_REPO.md`](CROSS_REPO.md) for five other repositories tested afterward
+and three more run once after code freeze.
 
 | Case | Expected | Gate result | Observed evidence |
 | --- | --- | --- | --- |
