@@ -196,3 +196,348 @@ def test_langgrinch_sink_reachability_and_transactional_rollback(tmp_path: Path,
     assert "CVE-2025-68664" in out
     assert "RunnableWithMessageHistory" in out
     assert hashlib.sha256(db.read_bytes()).hexdigest() == sha_before
+
+
+def test_transactional_diff_ignores_line_shifts_and_resolves_sveltekit_and_subclass_routes(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "polyglot_app"
+    repo.mkdir()
+    (repo / "svelte.config.js").write_text("export default { kit: {} };\n")
+    (repo / "tsconfig.json").write_text('{"extends": "./.svelte-kit/tsconfig.json"}\n')
+    (repo / "backend/routers").mkdir(parents=True)
+    (repo / "src/lib/apis/prompts").mkdir(parents=True)
+    (repo / "backend/main.py").write_text(
+        "from fastapi import FastAPI\n"
+        "from backend.routers import prompts\n"
+        "class App(FastAPI):\n"
+        "    pass\n"
+        "app = App()\n"
+        'app.include_router(prompts.router, prefix="/api/v1/prompts")\n'
+        '@app.get("/config/")\n'
+        "def cfg():\n"
+        "    return {}\n"
+    )
+    (repo / "backend/routers/prompts.py").write_text(
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+        '@router.get("/command/{command}")\n'
+        "def get_by_command(command: str):\n"
+        "    return {}\n"
+        '@router.get("/id/{prompt_id}")\n'
+        "def get_by_id(prompt_id: str):\n"
+        "    return {}\n"
+    )
+    (repo / "src/lib/constants.ts").write_text(
+        "export const WEBUI_BASE_URL = browser ? 'http://localhost:8080' : '';\n"
+        "export const WEBUI_API_BASE_URL = `${WEBUI_BASE_URL}/api/v1`;\n"
+    )
+    (repo / "src/lib/apis/prompts/index.ts").write_text(
+        "import { WEBUI_API_BASE_URL } from '$lib/constants';\n"
+        "export const getPromptByCommand = (command: string) =>\n"
+        "  fetch(`${WEBUI_API_BASE_URL}/prompts/command/${command}`, { method: 'GET' });\n"
+        "export const getPromptById = (promptId: string) =>\n"
+        "  fetch(`${WEBUI_API_BASE_URL}/prompts/id/${promptId}`, { method: 'GET' });\n"
+        "export const legacyUnmatched = () =>\n"
+        "  fetch('/legacy/unmatched', { method: 'GET' });\n"
+    )
+    _git_init(repo)
+
+    graph = index_repository(repo)
+    enrich_source_graph(graph, repo)
+    db = tmp_path / "polyglot.rl"
+    write_graph(graph, db)
+
+    server_only_prompts = (
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+        '@router.get("/id/{prompt_id}")\n'
+        "def get_by_id(prompt_id: str):\n"
+        "    return {}\n"
+    )
+    server_only = transactional_diff(
+        db, repo, overlay_files={"backend/routers/prompts.py": server_only_prompts}
+    )
+    assert server_only["verdict"] == "ACTION_REQUIRED"
+    assert len(server_only["broken_boundaries"]) == 1
+    brk = server_only["broken_boundaries"][0]
+    assert brk["kind"] == "ORPHANED_ROUTE"
+    assert brk["caller_file"] == "src/lib/apis/prompts/index.ts"
+    assert brk["old_route"] == "GET /api/v1/prompts/command/{command}"
+    assert brk["handler_file"] == "backend/routers/prompts.py"
+
+    # Paired removal deletes getPromptByCommand, shifting both getPromptById and
+    # the pre-existing unmatched /legacy/unmatched call up by 2 lines.
+    paired_ts = (
+        "import { WEBUI_API_BASE_URL } from '$lib/constants';\n"
+        "export const getPromptById = (promptId: string) =>\n"
+        "  fetch(`${WEBUI_API_BASE_URL}/prompts/id/${promptId}`, { method: 'GET' });\n"
+        "export const legacyUnmatched = () =>\n"
+        "  fetch('/legacy/unmatched', { method: 'GET' });\n"
+    )
+    paired = transactional_diff(
+        db,
+        repo,
+        overlay_files={
+            "backend/routers/prompts.py": server_only_prompts,
+            "src/lib/apis/prompts/index.ts": paired_ts,
+        },
+    )
+    assert paired["verdict"] == "CLEAN"
+    assert paired["broken_boundaries"] == []
+
+    # Adding a second call to the same pre-existing unmatched route flags only the new line.
+    extra_orphan_ts = (
+        paired_ts
+        + "export const extraUnmatched = () =>\n"
+        + "  fetch('/legacy/unmatched', { method: 'GET' });\n"
+    )
+    extra = transactional_diff(
+        db,
+        repo,
+        overlay_files={
+            "backend/routers/prompts.py": server_only_prompts,
+            "src/lib/apis/prompts/index.ts": extra_orphan_ts,
+        },
+    )
+    assert extra["verdict"] == "ACTION_REQUIRED"
+    assert len(extra["broken_boundaries"]) == 1
+    assert extra["broken_boundaries"][0]["caller_line"] == 7
+    assert "which has no indexed handler." in extra["broken_boundaries"][0]["detail"]
+
+
+def test_transactional_diff_multi_route_prefix_migration_picks_matching_replacement(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "prefix_app"
+    repo.mkdir()
+    (repo / "api").mkdir()
+    (repo / "web").mkdir()
+    (repo / "api/route_utils.py").write_text('API_PREFIX = "/gradio_api"\n')
+    (repo / "api/routes.py").write_text(
+        "from fastapi import FastAPI\n"
+        "class App(FastAPI):\n"
+        "    @staticmethod\n"
+        "    def create_app():\n"
+        "        app = App()\n"
+        '        @app.get("/app_id")\n'
+        "        def app_id(): return {}\n"
+        '        @app.post("/cancel")\n'
+        "        def cancel(): return {}\n"
+        '        @app.post("/reset")\n'
+        "        def reset(): return {}\n"
+        "        return app\n"
+    )
+    (repo / "web/submit.ts").write_text(
+        "export async function stop(root: string) {\n"
+        "  await fetch(`${root}/cancel`, { method: 'POST' });\n"
+        "  await fetch(`${root}/reset`, { method: 'POST' });\n"
+        "}\n"
+    )
+    _git_init(repo)
+
+    graph = index_repository(repo)
+    enrich_source_graph(graph, repo)
+    db = tmp_path / "prefix.rl"
+    write_graph(graph, db)
+
+    migrated = (
+        "from fastapi import APIRouter, FastAPI\n"
+        "from api.route_utils import API_PREFIX\n"
+        "class App(FastAPI):\n"
+        "    @staticmethod\n"
+        "    def create_app():\n"
+        "        app = App()\n"
+        "        router = APIRouter(prefix=API_PREFIX)\n"
+        '        @router.get("/app_id")\n'
+        "        def app_id(): return {}\n"
+        '        @router.post("/cancel")\n'
+        "        def cancel(): return {}\n"
+        '        @router.post("/reset")\n'
+        "        def reset(): return {}\n"
+        "        app.include_router(router)\n"
+        "        return app\n"
+    )
+    report = transactional_diff(db, repo, overlay_files={"api/routes.py": migrated})
+    assert report["verdict"] == "ACTION_REQUIRED"
+    by_old = {b["old_route"]: b for b in report["broken_boundaries"]}
+    assert by_old["POST /cancel"]["replacement_route"] == "POST /gradio_api/cancel"
+    assert by_old["POST /reset"]["replacement_route"] == "POST /gradio_api/reset"
+
+
+def test_transactional_diff_service_env_missing_defaulted_env_and_generated_ts_proto(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "otel_like"
+    repo.mkdir()
+    (repo / "src/otel-collector").mkdir(parents=True)
+    (repo / "src/app").mkdir(parents=True)
+    (repo / "pb").mkdir(parents=True)
+    (repo / "src/frontend/protos").mkdir(parents=True)
+
+    (repo / ".env").write_text(
+        "OTEL_COLLECTOR_CONFIG=./src/otel-collector/otelcol-config.yml\n"
+        "POSTGRES_HOST=postgres\n"
+        "KAFKA_ADDR=kafka:9092\n"
+    )
+    compose_base = (
+        "services:\n"
+        "  otel-collector:\n"
+        "    image: otel/collector\n"
+        "    volumes:\n"
+        "      - ${OTEL_COLLECTOR_CONFIG}:/etc/otelcol-config.yml\n"
+        "    environment:\n"
+        "      - POSTGRES_HOST\n"
+    )
+    (repo / "compose.yaml").write_text(compose_base)
+    (repo / "src/otel-collector/otelcol-config.yml").write_text(
+        "receivers:\n  postgresql:\n    endpoint: ${POSTGRES_HOST}\n"
+    )
+    (repo / "src/app/llm.py").write_text("import os\n")
+    (repo / "pb/demo.proto").write_text(
+        'syntax = "proto3";\n'
+        "package oteldemo;\n"
+        "message KeepMe { string id = 1; }\n"
+        "message GetProductReviewsResponse { string text = 1; }\n"
+    )
+    (repo / "src/frontend/protos/demo.ts").write_text(
+        "// Code generated by protoc-gen-ts_proto. DO NOT EDIT.\n"
+        "// source: demo.proto\n"
+        'export const protobufPackage = "oteldemo";\n'
+        "export interface KeepMe { id: string; }\n"
+        "export interface GetProductReviewsResponse { text: string; }\n"
+    )
+    _git_init(repo)
+
+    graph = index_repository(repo)
+    enrich_source_graph(graph, repo)
+    db = tmp_path / "otel.rl"
+    write_graph(graph, db)
+
+    # 1. Template reads KAFKA_ADDR (declared in .env, missing on otel-collector)
+    #    -> SERVICE_ENV_MISSING
+    broken_cfg = (
+        "receivers:\n"
+        "  postgresql:\n"
+        "    endpoint: ${POSTGRES_HOST}\n"
+        "  kafkametrics:\n"
+        "    brokers:\n"
+        "      - ${KAFKA_ADDR}\n"
+    )
+    svc_miss = transactional_diff(
+        db, repo, overlay_files={"src/otel-collector/otelcol-config.yml": broken_cfg}
+    )
+    assert svc_miss["verdict"] == "ACTION_REQUIRED"
+    assert any(
+        b["kind"] == "SERVICE_ENV_MISSING"
+        and b["service"] == "otel-collector"
+        and b["boundary"] == "EnvVar:KAFKA_ADDR"
+        and "compose.yaml" in b["detail"]
+        for b in svc_miss["broken_boundaries"]
+    )
+
+    # Passing KAFKA_ADDR to otel-collector in compose.yaml resolves SERVICE_ENV_MISSING.
+    svc_fixed = transactional_diff(
+        db,
+        repo,
+        overlay_files={
+            "src/otel-collector/otelcol-config.yml": broken_cfg,
+            "compose.yaml": compose_base + "      - KAFKA_ADDR\n",
+        },
+    )
+    assert svc_fixed["verdict"] == "CLEAN"
+    assert svc_fixed["broken_boundaries"] == []
+
+    # 2. Defaulted Python env reads stay CLEAN; required undeclared env read flags UNDECLARED_ENV.
+    defaulted_py = (
+        "import os\n"
+        'tls = os.getenv("LLM_TLS_VERIFY", "True")\n'
+        'host = os.environ.get("CHATBOT_ENDPOINT", "0.0.0.0")\n'
+        'fallback = os.getenv("OPT_TIMEOUT") or "300"\n'
+    )
+    def_rep = transactional_diff(db, repo, overlay_files={"src/app/llm.py": defaulted_py})
+    assert def_rep["verdict"] == "CLEAN"
+    assert def_rep["broken_boundaries"] == []
+
+    req_rep = transactional_diff(
+        db, repo, overlay_files={"src/app/llm.py": defaulted_py + 'sec = os.getenv("REQ_SECRET")\n'}
+    )
+    assert req_rep["verdict"] == "ACTION_REQUIRED"
+    assert [b["boundary"] for b in req_rep["broken_boundaries"]] == ["EnvVar:REQ_SECRET"]
+    assert req_rep["broken_boundaries"][0]["kind"] == "UNDECLARED_ENV"
+
+    # 3. Schema-only proto removal catches stale generated TS binding; coordinated update is CLEAN.
+    trimmed_proto = 'syntax = "proto3";\npackage oteldemo;\nmessage KeepMe { string id = 1; }\n'
+    proto_only = transactional_diff(db, repo, overlay_files={"pb/demo.proto": trimmed_proto})
+    assert proto_only["verdict"] == "ACTION_REQUIRED"
+    assert any(
+        b["kind"] == "ORPHANED_CONTRACT"
+        and b["caller_file"] == "src/frontend/protos/demo.ts"
+        and "GetProductReviewsResponse" in b["boundary"]
+        for b in proto_only["broken_boundaries"]
+    )
+    proto_paired = transactional_diff(
+        db,
+        repo,
+        overlay_files={
+            "pb/demo.proto": trimmed_proto,
+            "src/frontend/protos/demo.ts": (
+                "// Code generated by protoc-gen-ts_proto. DO NOT EDIT.\n"
+                "// source: demo.proto\n"
+                'export const protobufPackage = "oteldemo";\n'
+                "export interface KeepMe { id: string; }\n"
+            ),
+        },
+    )
+    assert proto_paired["verdict"] == "CLEAN"
+    assert proto_paired["broken_boundaries"] == []
+
+
+def test_transactional_diff_refreshes_unmodified_importers_of_url_const_file(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "const_refresh"
+    (repo / "api").mkdir(parents=True)
+    (repo / "web").mkdir(parents=True)
+    (repo / "nginx.conf").write_text("location /api/ { rewrite ^/api(/.*)$ $1 break; }\n")
+    (repo / "api/skills.py").write_text(
+        "from fastapi import APIRouter\n"
+        'router = APIRouter(prefix="/skills")\n'
+        '@router.post("/batch")\n'
+        "def batch(): return {}\n"
+    )
+    (repo / "web/keys.ts").write_text('export const KEYS = { skills: "/api/skills" } as const;\n')
+    (repo / "web/caller.ts").write_text(
+        'import { KEYS } from "./keys";\n'
+        'export const sendBatch = () => fetch(`${KEYS.skills}/batch`, { method: "POST" });\n'
+    )
+    _git_init(repo)
+    g = index_repository(repo)
+    enrich_source_graph(g, repo)
+    db = tmp_path / "const_refresh.rl"
+    write_graph(g, db)
+
+    new_api = (
+        "from fastapi import APIRouter\n"
+        'router = APIRouter(prefix="/plugins")\n'
+        '@router.post("/batch")\n'
+        "def batch(): return {}\n"
+    )
+    # Server-only rename -> ORPHANED_ROUTE on untouched web/caller.ts
+    broken = transactional_diff(db, repo, overlay_files={"api/skills.py": new_api})
+    assert broken["verdict"] == "ACTION_REQUIRED"
+    assert any(
+        b["kind"] == "ORPHANED_ROUTE" and b["caller_file"] == "web/caller.ts"
+        for b in broken["broken_boundaries"]
+    )
+
+    # Paired fix editing ONLY web/keys.ts (web/caller.ts untouched!) -> CLEAN
+    fixed = transactional_diff(
+        db,
+        repo,
+        overlay_files={
+            "api/skills.py": new_api,
+            "web/keys.ts": 'export const KEYS = { skills: "/api/plugins" } as const;\n',
+        },
+    )
+    assert fixed["verdict"] == "CLEAN", fixed["broken_boundaries"]

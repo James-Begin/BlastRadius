@@ -22,7 +22,7 @@ import relate
 
 from .advanced import enrich_source_graph
 from .graph import Graph, Node, _edge_identity
-from .indexer import index_repository
+from .indexer import _canonical_route_path, _is_dotenv, index_repository
 from .queries import _is_test
 from .store import _parse_snapshot
 from .supplychain import enrich_packages, triage_cves
@@ -184,6 +184,130 @@ def _canonical_route_name(ep_id: str, ep_name: str | None) -> str:
     return raw
 
 
+def _canonical_route_key(route_name: str) -> str:
+    verb, sep, path = route_name.partition(" ")
+    if not sep:
+        return route_name
+    return f"{verb} {_canonical_route_path(path)}"
+
+
+def _pick_replacement_route(
+    old_route: str,
+    hline: int | None,
+    added_routes: list[str],
+    post_h_map: dict[str, int | None],
+) -> tuple[str | None, int | None]:
+    if not added_routes:
+        return None, None
+    if len(added_routes) == 1:
+        pick = added_routes[0]
+        return pick, post_h_map.get(pick)
+    old_verb, _, old_path = old_route.partition(" ")
+    same_verb = [ar for ar in added_routes if ar.startswith(old_verb + " ")]
+    if len(same_verb) == 1:
+        pick = same_verb[0]
+        return pick, post_h_map.get(pick)
+    if old_path:
+        if len(same_verb) > 1:
+            suffix_hits = [ar for ar in same_verb if ar.partition(" ")[2].endswith(old_path)]
+            if len(suffix_hits) == 1:
+                pick = suffix_hits[0]
+                return pick, post_h_map.get(pick)
+            strip_hits = [ar for ar in same_verb if old_path.endswith(ar.partition(" ")[2])]
+            if len(strip_hits) == 1:
+                pick = strip_hits[0]
+                return pick, post_h_map.get(pick)
+            if hline is not None:
+                near = [
+                    ar
+                    for ar in same_verb
+                    if isinstance(post_h_map.get(ar), int) and abs(post_h_map[ar] - hline) <= 3
+                ]
+                if len(near) == 1:
+                    pick = near[0]
+                    return pick, post_h_map.get(pick)
+        same_path = [ar for ar in added_routes if ar.partition(" ")[2] == old_path]
+        if len(same_path) == 1:
+            pick = same_path[0]
+            return pick, post_h_map.get(pick)
+    return None, None
+
+
+def _pair_orphan_group(
+    pre_list: list[dict[str, Any]],
+    post_list: list[dict[str, Any]],
+    unmatched_pre: list[int],
+    unmatched_post: list[int],
+    predicate,
+) -> None:
+    remaining_pre: list[int] = []
+    for pi in unmatched_pre:
+        pitem = pre_list[pi]
+        pline = pitem.get("caller_line") or 0
+        cands = [qi for qi in unmatched_post if predicate(pitem, post_list[qi])]
+        if cands:
+            best = min(
+                cands,
+                key=lambda qi: (
+                    abs((post_list[qi].get("caller_line") or 0) - pline),
+                    post_list[qi].get("caller_line") or 0,
+                ),
+            )
+            unmatched_post.remove(best)
+        else:
+            remaining_pre.append(pi)
+    unmatched_pre[:] = remaining_pre
+
+
+def _new_orphan_items(
+    pre_items: list[dict[str, Any]],
+    post_items: list[dict[str, Any]],
+    group_key,
+) -> list[dict[str, Any]]:
+    """Return only genuinely new orphan calls, ignoring line-number shifts of existing ones."""
+    pre_groups: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
+    post_groups: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
+    for item in pre_items:
+        pre_groups[group_key(item)].append(item)
+    for item in post_items:
+        post_groups[group_key(item)].append(item)
+
+    new_items: list[dict[str, Any]] = []
+    for gkey in sorted(post_groups):
+        post_list = sorted(
+            post_groups[gkey],
+            key=lambda x: (x.get("caller_line") or 0, x.get("caller_symbol") or ""),
+        )
+        pre_list = list(pre_groups.get(gkey, ()))
+        if len(post_list) <= len(pre_list):
+            continue
+        unmatched_post = list(range(len(post_list)))
+        unmatched_pre = list(range(len(pre_list)))
+        _pair_orphan_group(
+            pre_list,
+            post_list,
+            unmatched_pre,
+            unmatched_post,
+            lambda a, b: (
+                a.get("caller_symbol") == b.get("caller_symbol")
+                and a.get("caller_line") == b.get("caller_line")
+            ),
+        )
+        _pair_orphan_group(
+            pre_list,
+            post_list,
+            unmatched_pre,
+            unmatched_post,
+            lambda a, b: (
+                a.get("caller_symbol") is not None
+                and a.get("caller_symbol") == b.get("caller_symbol")
+            ),
+        )
+        _pair_orphan_group(pre_list, post_list, unmatched_pre, unmatched_post, lambda _a, _b: True)
+        new_items.extend(post_list[qi] for qi in unmatched_post)
+    return new_items
+
+
 def _boundary_snapshot(conn: Any) -> tuple[dict[str, Any], float]:
     elapsed = 0.0
 
@@ -199,16 +323,20 @@ def _boundary_snapshot(conn: Any) -> tuple[dict[str, Any], float]:
         "RETURN h.path AS file, hr.line AS line, ep.id AS ep_id, ep.name AS ep_name"
     )
     exposers_by_route: dict[str, list[tuple[str, int | None]]] = defaultdict(list)
+    exposers_by_canonical: dict[str, list[tuple[str, int | None]]] = defaultdict(list)
     routes_by_handler: dict[str, dict[str, int | None]] = defaultdict(dict)
     for r in exposer_rows:
         fpath = r.get("file")
         if not isinstance(fpath, str) or not fpath:
             continue
         rname = _canonical_route_name(str(r.get("ep_id") or ""), r.get("ep_name"))
+        canon_rname = _canonical_route_key(rname)
         ln = int(r["line"]) if isinstance(r.get("line"), int) else None
         pair = (fpath, ln)
         if pair not in exposers_by_route[rname]:
             exposers_by_route[rname].append(pair)
+        if pair not in exposers_by_canonical[canon_rname]:
+            exposers_by_canonical[canon_rname].append(pair)
         routes_by_handler[fpath].setdefault(rname, ln)
 
     orphan_route_rows = fetch(ORPHAN_ROUTE_CYPHER)
@@ -222,8 +350,8 @@ def _boundary_snapshot(conn: Any) -> tuple[dict[str, Any], float]:
             cfile = raw_cid.removeprefix("File:")
         cline = int(r["caller_line"]) if isinstance(r.get("caller_line"), int) else 0
         rname = _canonical_route_name(str(r.get("ep_id") or ""), r.get("ep_name"))
-        # If ANY endpoint variant with this canonical route still has an exposer, skip false orphan
-        if exposers_by_route.get(rname):
+        # If ANY endpoint variant with this exact or canonical route still has an exposer, skip
+        if exposers_by_route.get(rname) or exposers_by_canonical.get(_canonical_route_key(rname)):
             continue
         key = (cfile, cline, rname)
         entry = orphan_routes.setdefault(
@@ -287,21 +415,56 @@ def _boundary_snapshot(conn: Any) -> tuple[dict[str, Any], float]:
     undeclared_envs: dict[tuple[str, str], int | None] = {}
     for r in fetch(
         "MATCH (f:File)-[er:READS_ENV]->(e:EnvVar) "
-        "WHERE NOT EXISTS { MATCH (:Entity)-[:DECLARES_ENV]->(e) } "
+        "WHERE e.service IS NULL AND coalesce(er.has_default, false) = false "
+        "AND NOT EXISTS { MATCH (:Entity)-[:DECLARES_ENV]->(e) } "
         "RETURN f.path AS file, er.line AS line, e.name AS env_name"
     ):
         if isinstance(r.get("file"), str) and isinstance(r.get("env_name"), str):
             ln = int(r["line"]) if isinstance(r.get("line"), int) else None
             undeclared_envs.setdefault((r["file"], r["env_name"]), ln)
 
+    missing_service_envs: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for r in fetch(
+        "MATCH (f:File)-[er:READS_ENV]->(e:EnvVar) "
+        "WHERE e.service IS NOT NULL AND coalesce(er.has_default, false) = false "
+        "AND NOT EXISTS { MATCH (:Entity)-[:DECLARES_ENV]->(e) } "
+        "MATCH (svc:Service {id: e.service}) "
+        "WHERE EXISTS { MATCH (svc)-[:DECLARES_ENV]->(:EnvVar) } "
+        "RETURN f.path AS file, er.line AS line, e.name AS env_name, "
+        "svc.name AS service_name, svc.compose_file AS compose_file"
+    ):
+        fpath = r.get("file")
+        ename = r.get("env_name")
+        sname = r.get("service_name")
+        cfile = r.get("compose_file")
+        if (
+            isinstance(fpath, str)
+            and isinstance(ename, str)
+            and isinstance(sname, str)
+            and isinstance(cfile, str)
+        ):
+            ln = int(r["line"]) if isinstance(r.get("line"), int) else None
+            entry = missing_service_envs.setdefault(
+                (fpath, sname, ename), {"line": ln, "compose_files": []}
+            )
+            if ln is not None and (entry["line"] is None or ln < entry["line"]):
+                entry["line"] = ln
+            if cfile not in entry["compose_files"]:
+                entry["compose_files"].append(cfile)
+    primary_compose = {"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
+    for entry in missing_service_envs.values():
+        entry["compose_files"].sort(key=lambda cf: (0 if cf in primary_compose else 1, cf))
+
     return (
         {
             "exposers_by_route": exposers_by_route,
+            "exposers_by_canonical": exposers_by_canonical,
             "routes_by_handler": routes_by_handler,
             "orphan_routes": orphan_routes,
             "declarers_by_contract": declarers_by_contract,
             "orphan_contracts": orphan_contracts,
             "undeclared_envs": undeclared_envs,
+            "missing_service_envs": missing_service_envs,
         },
         elapsed,
     )
@@ -392,12 +555,70 @@ def transactional_diff(
                     "wall_elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 3),
                 }
 
-            fresh_graph = index_repository(work_root)
-            enrich_source_graph(fresh_graph, work_root)
-            enrich_packages(fresh_graph, work_root)
+            fresh_sources: dict[str, str] = {}
+            fresh_graph = index_repository(work_root, _out_sources=fresh_sources)
+            enrich_source_graph(fresh_graph, work_root, _preloaded_sources=fresh_sources)
+            enrich_packages(fresh_graph, work_root, _preloaded_sources=fresh_sources)
 
             changed_set = set(changed_paths)
             changed_file_ids = {f"File:{p}" for p in changed_paths}
+
+            # Find unmodified files within 2 import hops of changed files whose
+            # effective CALLS_ROUTE / EXPOSES_ROUTE targets changed (e.g. edited
+            # exported URL constants or edited router-mount prefixes).
+            fwd_imp: dict[str, set[str]] = defaultdict(set)
+            rev_imp: dict[str, set[str]] = defaultdict(set)
+            for edge in fresh_graph.edges:
+                if (
+                    edge.type == "IMPORTS"
+                    and edge.source.startswith("File:")
+                    and edge.target.startswith("File:")
+                ):
+                    sf = edge.source.removeprefix("File:")
+                    tf = edge.target.removeprefix("File:")
+                    fwd_imp[sf].add(tf)
+                    rev_imp[tf].add(sf)
+            for r in exec_cypher(
+                "MATCH (a:File)-[:IMPORTS]->(b:File) "
+                "WHERE a.path IN $paths OR b.path IN $paths "
+                "RETURN a.path AS sf, b.path AS tf",
+                {"paths": changed_paths},
+            ):
+                if isinstance(r.get("sf"), str) and isinstance(r.get("tf"), str):
+                    fwd_imp[r["sf"]].add(r["tf"])
+                    rev_imp[r["tf"]].add(r["sf"])
+            hop1_importers = {u for p in changed_set for u in rev_imp.get(p, ())}
+            hop2_importers = {u for p in hop1_importers for u in rev_imp.get(p, ())}
+            hop1_imported = {v for p in changed_set for v in fwd_imp.get(p, ())}
+            hop2_imported = {v for p in hop1_imported for v in fwd_imp.get(p, ())}
+            transitive_cands = sorted(
+                (hop1_importers | hop2_importers | hop1_imported | hop2_imported) - changed_set
+            )
+            route_refresh_set: set[str] = set()
+            if transitive_cands:
+                base_routes: dict[str, set[tuple[str, str]]] = defaultdict(set)
+                for r in exec_cypher(
+                    "MATCH (f:File)-[r:CALLS_ROUTE|EXPOSES_ROUTE]->(ep:Endpoint) "
+                    "WHERE f.path IN $paths "
+                    "RETURN f.path AS fp, type(r) AS rel, ep.id AS eid",
+                    {"paths": transitive_cands},
+                ):
+                    if isinstance(r.get("fp"), str):
+                        base_routes[r["fp"]].add((str(r["rel"]), str(r["eid"])))
+                cand_set = set(transitive_cands)
+                fresh_routes: dict[str, set[tuple[str, str]]] = defaultdict(set)
+                for edge in fresh_graph.edges:
+                    if edge.type in {"CALLS_ROUTE", "EXPOSES_ROUTE"} and edge.source.startswith(
+                        "File:"
+                    ):
+                        sf = edge.source.removeprefix("File:")
+                        if sf in cand_set:
+                            fresh_routes[sf].add((edge.type, edge.target))
+                for fp in transitive_cands:
+                    if base_routes.get(fp, set()) != fresh_routes.get(fp, set()):
+                        route_refresh_set.add(fp)
+            route_refresh_paths = sorted(route_refresh_set)
+            route_refresh_file_ids = {f"File:{p}" for p in route_refresh_set}
 
             conn.autocommit = False
             try:
@@ -415,33 +636,24 @@ def transactional_diff(
                     "DELETE r",
                     {"paths": changed_paths},
                 )
-
-                upsert_by_label: dict[str, list[dict[str, Any]]] = defaultdict(list)
-                touched_node_ids: set[str] = set()
-                for nid, node in fresh_graph.nodes.items():
-                    if node.label == "File" and node.properties.get("path") in changed_set:
-                        upsert_by_label[node.label].append(
-                            {"id": nid, "properties": node.properties}
-                        )
-                        touched_node_ids.add(nid)
-                    elif node.label == "Symbol" and node.properties.get("file") in changed_set:
-                        upsert_by_label[node.label].append(
-                            {"id": nid, "properties": node.properties}
-                        )
-                        touched_node_ids.add(nid)
-                    elif node.label in {"Endpoint", "Contract", "EnvVar", "Service"}:
-                        upsert_by_label[node.label].append(
-                            {"id": nid, "properties": node.properties}
-                        )
-
-                for label, rows in sorted(upsert_by_label.items()):
-                    if rows:
-                        exec_cypher(
-                            f"UNWIND $rows AS row MERGE (n:Entity:{label} {{id: row.id}}) "
-                            "SET n += row.properties SET n.id = row.id",
-                            {"rows": rows},
-                        )
-
+                exec_cypher(
+                    "MATCH (s:Service)-[r:DECLARES_ENV]->(e:EnvVar) "
+                    "WHERE s.compose_file IN $paths "
+                    "DELETE r",
+                    {"paths": changed_paths},
+                )
+                if route_refresh_paths:
+                    exec_cypher(
+                        "MATCH (f:File)-[r:CALLS_ROUTE|EXPOSES_ROUTE]->(:Endpoint) "
+                        "WHERE f.path IN $paths DELETE r",
+                        {"paths": route_refresh_paths},
+                    )
+                    exec_cypher(
+                        "MATCH (f:File)-[:DECLARES]->(s:Symbol)"
+                        "-[r:CALLS_ROUTE|EXPOSES_ROUTE]->(:Endpoint) "
+                        "WHERE f.path IN $paths DELETE r",
+                        {"paths": route_refresh_paths},
+                    )
                 store_pkgs = {
                     (
                         r["p"].get("ecosystem", ""),
@@ -462,7 +674,33 @@ def transactional_diff(
                         return store_pkgs.get(key, tid)
                     return tid
 
+                touched_node_ids: set[str] = set()
+                upsert_by_label: dict[str, list[dict[str, Any]]] = defaultdict(list)
+                for nid, node in fresh_graph.nodes.items():
+                    if node.label == "File" and node.properties.get("path") in changed_set:
+                        upsert_by_label[node.label].append(
+                            {"id": nid, "properties": node.properties}
+                        )
+                        touched_node_ids.add(nid)
+                    elif node.label == "Symbol" and node.properties.get("file") in changed_set:
+                        upsert_by_label[node.label].append(
+                            {"id": nid, "properties": node.properties}
+                        )
+                        touched_node_ids.add(nid)
+                    elif (
+                        node.label == "Service"
+                        and node.properties.get("compose_file") in changed_set
+                    ):
+                        upsert_by_label[node.label].append(
+                            {"id": nid, "properties": node.properties}
+                        )
+                        touched_node_ids.add(nid)
+
+                compose_or_env_changed = any(
+                    _is_dotenv(p) or "compose" in Path(p).name.lower() for p in changed_set
+                )
                 edges_by_rel: dict[str, list[dict[str, Any]]] = defaultdict(list)
+                referenced_node_ids: set[str] = set()
                 seen_e: set[tuple] = set()
                 for edge in fresh_graph.edges:
                     if edge.type in {
@@ -478,20 +716,44 @@ def transactional_diff(
                     src_in = (
                         edge.source in changed_file_ids
                         or edge.source in touched_node_ids
-                        or (src_node is not None and src_node.properties.get("file") in changed_set)
+                        or (
+                            src_node is not None
+                            and (
+                                src_node.properties.get("file") in changed_set
+                                or src_node.properties.get("compose_file") in changed_set
+                            )
+                        )
                     )
                     dst_in = (
                         edge.target in changed_file_ids
                         or edge.target in touched_node_ids
                         or (dst_node is not None and dst_node.properties.get("file") in changed_set)
                     )
-                    if not (src_in or dst_in or edge.type in {"OWNS_FILE", "IMPORTS_PKG"}):
+                    route_refresh_hit = (
+                        bool(route_refresh_set)
+                        and edge.type in {"CALLS_ROUTE", "EXPOSES_ROUTE"}
+                        and (
+                            edge.source in route_refresh_file_ids
+                            or (
+                                src_node is not None
+                                and src_node.properties.get("file") in route_refresh_set
+                            )
+                        )
+                    )
+                    if not (
+                        src_in
+                        or dst_in
+                        or route_refresh_hit
+                        or (compose_or_env_changed and edge.type == "OWNS_FILE")
+                    ):
                         continue
                     mapped_target = _map_target(edge.target)
                     ek = _edge_identity(edge.source, edge.type, mapped_target, edge.properties)
                     if ek in seen_e:
                         continue
                     seen_e.add(ek)
+                    referenced_node_ids.add(edge.source)
+                    referenced_node_ids.add(mapped_target)
                     edges_by_rel[edge.type].append(
                         {
                             "source": edge.source,
@@ -500,6 +762,25 @@ def transactional_diff(
                         }
                     )
 
+                for nid in sorted(referenced_node_ids - touched_node_ids):
+                    node = fresh_graph.nodes.get(nid)
+                    if node is not None and node.label in {
+                        "Endpoint",
+                        "Contract",
+                        "EnvVar",
+                        "Service",
+                    }:
+                        upsert_by_label[node.label].append(
+                            {"id": nid, "properties": node.properties}
+                        )
+
+                for label, rows in sorted(upsert_by_label.items()):
+                    if rows:
+                        exec_cypher(
+                            f"UNWIND $rows AS row MERGE (n:Entity:{label} {{id: row.id}}) "
+                            "SET n += row.properties SET n.id = row.id",
+                            {"rows": rows},
+                        )
                 for rel_type, erows in sorted(edges_by_rel.items()):
                     if erows:
                         exec_cypher(
@@ -593,11 +874,12 @@ def transactional_diff(
                 engine_ms += inv_post_ms
                 broken_boundaries: list[dict[str, Any]] = []
 
-                new_route_keys = sorted(
-                    set(post_snap["orphan_routes"]) - set(pre_snap["orphan_routes"])
+                new_route_items = _new_orphan_items(
+                    list(pre_snap["orphan_routes"].values()),
+                    list(post_snap["orphan_routes"].values()),
+                    lambda item: (item["caller_file"], _canonical_route_key(item["route"])),
                 )
-                for rkey in new_route_keys:
-                    item = post_snap["orphan_routes"][rkey]
+                for item in new_route_items:
                     cfile = item["caller_file"]
                     cline = item["caller_line"]
                     csym = item["caller_symbol"]
@@ -605,28 +887,24 @@ def transactional_diff(
                     caller_span = f"{cfile}:{cline}" if cline else cfile
                     sym_note = f" ({csym})" if csym else ""
 
-                    prev_handlers = pre_snap["exposers_by_route"].get(old_route, [])
+                    prev_handlers = (
+                        pre_snap["exposers_by_route"].get(old_route)
+                        or pre_snap["exposers_by_canonical"].get(_canonical_route_key(old_route))
+                        or []
+                    )
                     hfile, hline = prev_handlers[0] if prev_handlers else (None, None)
                     handler_span = (
                         f"{hfile}:{hline}" if hfile and hline else (hfile or "removed handler")
                     )
-
                     replacement_route: str | None = None
                     replacement_line: int | None = None
                     if hfile:
                         pre_h_routes = set(pre_snap["routes_by_handler"].get(hfile, {}))
                         post_h_map = post_snap["routes_by_handler"].get(hfile, {})
                         added_routes = sorted(set(post_h_map) - pre_h_routes)
-                        if len(added_routes) == 1:
-                            replacement_route = added_routes[0]
-                            replacement_line = post_h_map[replacement_route]
-                        elif added_routes:
-                            old_verb = old_route.split(" ", 1)[0]
-                            same_verb = [ar for ar in added_routes if ar.startswith(old_verb + " ")]
-                            pick = same_verb[0] if len(same_verb) == 1 else added_routes[0]
-                            replacement_route = pick
-                            replacement_line = post_h_map[pick]
-
+                        replacement_route, replacement_line = _pick_replacement_route(
+                            old_route, hline, added_routes, post_h_map
+                        )
                     if replacement_route and hfile:
                         rep_span = f"{hfile}:{replacement_line}" if replacement_line else hfile
                         detail = (
@@ -634,10 +912,16 @@ def transactional_diff(
                             f"{handler_span} (now exposes {replacement_route} at {rep_span})."
                         )
                         next_step = f"Update {caller_span} to call {replacement_route}."
-                    else:
+                    elif hfile:
                         detail = (
                             f"{caller_span}{sym_note} calls {old_route}, removed from "
                             f"{handler_span} with no remaining handler."
+                        )
+                        next_step = f"Update or remove the call to {old_route} at {caller_span}."
+                    else:
+                        detail = (
+                            f"{caller_span}{sym_note} calls {old_route}, which has no indexed "
+                            "handler."
                         )
                         next_step = f"Update or remove the call to {old_route} at {caller_span}."
 
@@ -659,11 +943,12 @@ def transactional_diff(
                         }
                     )
 
-                new_contract_keys = sorted(
-                    set(post_snap["orphan_contracts"]) - set(pre_snap["orphan_contracts"])
+                new_contract_items = _new_orphan_items(
+                    list(pre_snap["orphan_contracts"].values()),
+                    list(post_snap["orphan_contracts"].values()),
+                    lambda item: (item["caller_file"], item["relation"], item["contract"]),
                 )
-                for ckey in new_contract_keys:
-                    item = post_snap["orphan_contracts"][ckey]
+                for item in new_contract_items:
                     cfile = item["caller_file"]
                     cline = item["caller_line"]
                     csym = item["caller_symbol"]
@@ -712,6 +997,39 @@ def transactional_diff(
                             }
                         )
 
+                new_svc_env_keys = sorted(
+                    set(post_snap["missing_service_envs"]) - set(pre_snap["missing_service_envs"])
+                )
+                for fpath, svc_name, env_name in new_svc_env_keys:
+                    if (fpath, env_name) in post_snap["undeclared_envs"]:
+                        continue
+                    info = post_snap["missing_service_envs"][(fpath, svc_name, env_name)]
+                    cfiles = info["compose_files"]
+                    if fpath not in changed_set and not any(cf in changed_set for cf in cfiles):
+                        continue
+                    eln = info["line"]
+                    espan = f"{fpath}:{eln}" if eln else fpath
+                    compose_list = ", ".join(cfiles)
+                    broken_boundaries.append(
+                        {
+                            "kind": "SERVICE_ENV_MISSING",
+                            "consumer": f"File:{fpath}",
+                            "caller_file": fpath,
+                            "caller_line": eln,
+                            "service": svc_name,
+                            "compose_files": cfiles,
+                            "boundary": f"EnvVar:{env_name}",
+                            "next_step": (
+                                f"Pass {env_name} to service {svc_name} in {cfiles[0]} "
+                                f"or provide a default at {espan}."
+                            ),
+                            "detail": (
+                                f"{espan} reads EnvVar:{env_name}, which is not passed to "
+                                f"service {svc_name} in {compose_list}."
+                            ),
+                        }
+                    )
+
                 # ghost co-change partners left out of the change
                 ghost_rows = exec_cypher(
                     "MATCH (f:File)-[g:CO_CHANGED_WITH]-(partner:File) "
@@ -736,14 +1054,31 @@ def transactional_diff(
                             }
                         )
 
-                # affected callers and tests inside the transaction
-                dep_rows = exec_cypher(
-                    "MATCH p = (caller:File)-[:DEPENDS_ON*1..4]->(seed:File) "
-                    "WHERE seed.path IN $paths AND NOT caller.path IN $paths "
-                    "RETURN caller.path AS path, min(length(p)) AS hops "
-                    "ORDER BY hops ASC, path ASC LIMIT 80",
-                    {"paths": changed_paths},
-                )
+                # affected callers and tests inside the transaction (4-hop frontier BFS avoids
+                # exponential simple-path enumeration over parallel DEPENDS_ON edges)
+                seen_dep_paths = set(changed_paths)
+                dep_frontier = list(changed_paths)
+                dep_hops: dict[str, int] = {}
+                for hop in range(1, 5):
+                    if not dep_frontier:
+                        break
+                    step_rows = exec_cypher(
+                        "MATCH (caller:File)-[:DEPENDS_ON]->(seed:File) "
+                        "WHERE seed.path IN $frontier RETURN DISTINCT caller.path AS path",
+                        {"frontier": dep_frontier},
+                    )
+                    next_frontier: list[str] = []
+                    for r in step_rows:
+                        p = r.get("path")
+                        if isinstance(p, str) and p not in seen_dep_paths:
+                            seen_dep_paths.add(p)
+                            dep_hops[p] = hop
+                            next_frontier.append(p)
+                    dep_frontier = next_frontier
+                dep_rows = [
+                    {"path": p, "hops": h}
+                    for p, h in sorted(dep_hops.items(), key=lambda kv: (kv[1], kv[0]))[:80]
+                ]
                 affected_callers = [
                     {"path": r["path"], "hops": int(r["hops"])}
                     for r in dep_rows

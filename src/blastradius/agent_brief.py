@@ -390,6 +390,28 @@ def _parse_query_and_entities(
     return items, wanted_symbols, pre_slices
 
 
+_LANG_OR_WORKSPACE_DIRS = {
+    "rust",
+    "python",
+    "go",
+    "java",
+    "kotlin",
+    "js",
+    "ts",
+    "node",
+    "ruby",
+    "php",
+    "cpp",
+    "dotnet",
+    "packages",
+    "crates",
+    "clients",
+    "services",
+    "backend",
+    "frontend",
+}
+
+
 def _extract_module_stems(seed_paths: set[str]) -> set[str]:
     stems: set[str] = set()
     for sp in seed_paths:
@@ -399,10 +421,14 @@ def _extract_module_stems(seed_paths: set[str]) -> set[str]:
             stems.add(st)
         for parent_part in reversed(p.parts[:-1]):
             low = parent_part.lower()
-            if low not in _GENERIC_STEMS and not low.startswith(".") and len(low) >= 3:
+            if (
+                low not in _GENERIC_STEMS
+                and low not in _LANG_OR_WORKSPACE_DIRS
+                and not low.startswith(".")
+                and len(low) >= 3
+            ):
                 stems.add(low)
-                if st not in _GENERIC_STEMS:
-                    break
+                break
     return stems
 
 
@@ -762,18 +788,35 @@ def _discover_and_rank_tests(
         existing_seed_ids = [f"File:{sp}" for sp in sorted(seed_paths)[:10]]
         if existing_seed_ids:
             try:
-                t_rows = c.execute(
-                    "MATCH (t:File)-[:DEPENDS_ON*1..4]->(s:File) "
-                    "WHERE s.id IN $sids "
-                    "AND (toLower(t.path) CONTAINS 'test' OR toLower(t.path) CONTAINS 'spec') "
-                    "RETURN DISTINCT t.path AS path LIMIT 80",
-                    {"sids": existing_seed_ids},
-                ).fetchall()
-                for r in t_rows:
-                    tp = r["path"]
-                    if isinstance(tp, str) and _is_test(tp) and tp not in seed_paths:
-                        merged.add(tp)
-                        hop_by_path.setdefault(tp, 3)
+                seen_ids = set(existing_seed_ids)
+                frontier = list(existing_seed_ids)
+                found_tests = 0
+                for hop in range(1, 5):
+                    if not frontier or found_tests >= 80:
+                        break
+                    step_rows = c.execute(
+                        "MATCH (t:File)-[:DEPENDS_ON]->(s:File) "
+                        "WHERE s.id IN $frontier "
+                        "RETURN DISTINCT t.id AS id, t.path AS path",
+                        {"frontier": frontier},
+                    ).fetchall()
+                    next_frontier: list[str] = []
+                    for r in step_rows:
+                        tid = r["id"]
+                        tp = r["path"]
+                        if isinstance(tid, str) and tid not in seen_ids:
+                            seen_ids.add(tid)
+                            next_frontier.append(tid)
+                            if (
+                                isinstance(tp, str)
+                                and _is_test(tp)
+                                and tp not in seed_paths
+                                and found_tests < 80
+                            ):
+                                merged.add(tp)
+                                hop_by_path.setdefault(tp, hop)
+                                found_tests += 1
+                    frontier = next_frontier
             except Exception:
                 pass
 
@@ -1012,9 +1055,25 @@ def _analyze_diff_hazards(
         for sname in lsyms:
             declared_anywhere_in_diff.setdefault(sname, set()).add(fp)
         if fp in changed_files[:12]:
-            for w in parse_warns:
-                if "syntax error" in w.lower():
-                    hazards.append(f"SYNTAX ERROR: {w}")
+            syntax_warns = [w for w in parse_warns if "syntax error" in w.lower()]
+            if syntax_warns:
+                preexisting_syntax = False
+                try:
+                    head_proc = subprocess.run(
+                        ["git", "-C", str(repo_root), "show", f"HEAD:{fp}"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=3,
+                    )
+                    if head_proc.returncode == 0 and head_proc.stdout:
+                        _, head_warns, _ = _extract_live_file_symbols(fp, head_proc.stdout)
+                        preexisting_syntax = any("syntax error" in w.lower() for w in head_warns)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+                if not preexisting_syntax:
+                    for w in syntax_warns:
+                        hazards.append(f"SYNTAX ERROR: {w}")
 
     inspect_files = [f for f in changed_files if not posixpath.basename(f).startswith("._")][:12]
     if inspect_files:
@@ -1039,13 +1098,33 @@ def _analyze_diff_hazards(
             "LIMIT 120",
             {"ids": fids},
         ).fetchall()
+        live_text_cache: dict[str, str] = {}
+
+        def _live_file_text(rel: str) -> str | None:
+            if rel in live_text_cache:
+                return live_text_cache[rel]
+            target = repo_root / rel
+            if not target.is_file():
+                return None
+            try:
+                txt = target.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return None
+            live_text_cache[rel] = txt
+            return txt
+
         graph_callers: dict[tuple[str, str], list[str]] = {}
         for r in caller_rows:
             k = (str(r["file"]), str(r["name"]))
             cf = str(r["cfile"] or "")
-            if cf and cf not in graph_callers.setdefault(k, []):
+            if not cf or not (repo_root / cf).is_file():
+                continue
+            if cf in touched_set:
+                cf_text = _live_file_text(cf)
+                if cf_text is None or not re.search(rf"\b{re.escape(k[1])}\b", cf_text):
+                    continue
+            if cf not in graph_callers.setdefault(k, []):
                 graph_callers[k].append(cf)
-
         imp_rows = conn.execute(
             "MATCH (c:File)-[:IMPORTS|DEPENDS_ON]->(f:File) WHERE f.id IN $ids "
             "RETURN f.path AS file, c.path AS cfile LIMIT 400",
@@ -1127,15 +1206,67 @@ def _analyze_diff_hazards(
                 except (OSError, subprocess.SubprocessError):
                     pass
 
-        # Scoped lexical fallback: only accept grep hits in files that import `fp`, share its dir,
-        # or are matching module tests (eliminates cross-repo method-name collisions)
+        # Scoped lexical fallback: accept grep hits in live importers, matching module tests,
+        # or same-dir files only for package-directory languages (Go/Java/C#/C++). Module-imported
+        # languages (Python/JS/TS) require an actual import edge, avoiding sibling collisions.
+        _grep_skip_names = {
+            "finally",
+            "catch",
+            "then",
+            "constructor",
+            "toString",
+            "valueOf",
+            "toJSON",
+            "default",
+            "delete",
+            "return",
+            "yield",
+            "super",
+            "class",
+            "import",
+            "export",
+            "cancel",
+            "close",
+            "reset",
+            "clear",
+            "start",
+            "stop",
+        }
+        _pkg_dir_suffixes = {
+            ".go",
+            ".java",
+            ".kt",
+            ".cs",
+            ".swift",
+            ".c",
+            ".cc",
+            ".cpp",
+            ".cxx",
+            ".h",
+            ".hpp",
+        }
         need_grep = [
-            (fp, nm, sl) for fp, nm, sl in removed_candidates[:8] if not graph_callers.get((fp, nm))
+            (fp, nm, sl)
+            for fp, nm, sl in removed_candidates[:8]
+            if not graph_callers.get((fp, nm)) and nm not in _grep_skip_names
         ]
+        dir_defined_syms: set[tuple[str, str]] = set()
+        if need_grep:
+            need_names = sorted({nm for _, nm, _ in need_grep})
+            for r in conn.execute(
+                "MATCH (f:File)-[:DECLARES]->(s:Symbol) "
+                "WHERE s.name IN $names RETURN f.path AS fp, s.name AS nm",
+                {"names": need_names},
+            ).fetchall():
+                d = r.to_dict()
+                if isinstance(d.get("fp"), str) and isinstance(d.get("nm"), str):
+                    dir_defined_syms.add((posixpath.dirname(d["fp"]), d["nm"]))
         grep_refs: dict[tuple[str, str], list[str]] = {}
         for fp, nm, _ in need_grep:
             fp_dir = posixpath.dirname(fp)
             fp_stems = _extract_module_stems({fp})
+            fp_base_stem = Path(fp).stem
+            allow_same_dir = Path(fp).suffix.lower() in _pkg_dir_suffixes
             allowed_imps = importers_by_file.get(fp, set())
             try:
                 gp = subprocess.run(
@@ -1149,12 +1280,24 @@ def _analyze_diff_hazards(
                     scoped_others: list[str] = []
                     for ln in gp.stdout.splitlines():
                         cand = ln.strip()
-                        if not cand or cand == fp:
+                        if not cand or cand == fp or not (repo_root / cand).is_file():
                             continue
-                        in_same_dir = posixpath.dirname(cand) == fp_dir
+                        cand_dir = posixpath.dirname(cand)
+                        in_same_dir = allow_same_dir and cand_dir == fp_dir
                         is_importer = cand in allowed_imps
+                        if (
+                            allow_same_dir
+                            and not in_same_dir
+                            and (cand_dir, nm) in dir_defined_syms
+                        ):
+                            continue
+                        if is_importer and cand in touched_set and not allow_same_dir:
+                            cand_txt = _live_file_text(cand) or ""
+                            if fp_base_stem and fp_base_stem not in cand_txt:
+                                is_importer = False
+                        cand_stem = Path(cand).stem.lower()
                         is_matching_test = _is_test(cand) and bool(
-                            fp_stems and any(st in cand.lower() for st in fp_stems)
+                            fp_stems and any(st in cand_stem for st in fp_stems)
                         )
                         if is_importer or in_same_dir or is_matching_test:
                             scoped_others.append(cand)
@@ -1162,7 +1305,6 @@ def _analyze_diff_hazards(
                         grep_refs[(fp, nm)] = scoped_others[:4]
             except (OSError, subprocess.SubprocessError):
                 pass
-
         for fp, nm, sl in removed_candidates[:8]:
             refs = graph_callers.get((fp, nm)) or grep_refs.get((fp, nm)) or []
             new_locs = declared_anywhere_in_diff.get(nm, set()) - {fp}

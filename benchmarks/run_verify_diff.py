@@ -20,7 +20,8 @@ from mcp.client.stdio import stdio_client
 CASES = Path(__file__).with_name("verify_diff_cases.json")
 ENV = {**os.environ, "DO_NOT_TRACK": "1"}
 FINDING = re.compile(
-    r"(?:\*\*(ORPHANED_ROUTE|ORPHANED_CONTRACT|UNDECLARED_ENV|NEWLY REACHABLE CVE)\*\*:|"
+    r"(?:\*\*(ORPHANED_ROUTE|ORPHANED_CONTRACT|UNDECLARED_ENV|SERVICE_ENV_MISSING|"
+    r"NEWLY REACHABLE CVE)\*\*:|"
     r"\b(SIGNATURE DRIFT|SYNTAX ERROR):|\b(REMOVED symbol|Paired schema) `)"
 )
 

@@ -623,3 +623,151 @@ def test_sql_orm_prisma_cypher_contracts_with_compose_topology(tmp_path):
         graph, "READS_CONTRACT"
     )
     assert ("graph_app/reader.py", "graph_app/store.py") in deps(graph, "contract")
+
+
+def test_fastapi_subclass_mounted_router_and_imported_prefix(tmp_path):
+    graph = enriched(
+        tmp_path,
+        {
+            "app/route_utils.py": 'API_PREFIX = "/gradio_api"\n',
+            "app/base.py": "from fastapi import FastAPI\nclass BaseApp(FastAPI):\n    pass\n",
+            "app/routes.py": (
+                "from fastapi import APIRouter\n"
+                "from app.base import BaseApp\n"
+                "from app.route_utils import API_PREFIX\n"
+                "class App(BaseApp):\n"
+                "    @staticmethod\n"
+                "    def create_app():\n"
+                "        app = App()\n"
+                "        router = APIRouter(prefix=API_PREFIX)\n"
+                '        @app.get("/config/")\n'
+                "        def config(): return {}\n"
+                '        @router.post("/reset")\n'
+                "        def reset(): return {}\n"
+                "        app.include_router(router)\n"
+                "        return app\n"
+            ),
+        },
+    )
+    exposes = relations(graph, "EXPOSES_ROUTE")
+    assert ("File:app/routes.py", "Endpoint:GET /config/") in exposes
+    assert ("File:app/routes.py", "Endpoint:POST /gradio_api/reset") in exposes
+    assert not any("Unresolved route prefix:" in w for w in graph.warnings)
+    assert not any("Unresolved router mount:" in w for w in graph.warnings)
+
+
+def test_mounted_router_resolves_defaulted_function_param_prefix(tmp_path):
+    graph = enriched(
+        tmp_path,
+        {
+            "srv/endpoints/editing.py": (
+                "from fastapi import APIRouter\n"
+                "router = APIRouter()\n"
+                '@router.post("/stdin")\n'
+                "async def stdin(): return {}\n"
+            ),
+            "srv/router.py": (
+                "from fastapi import APIRouter\n"
+                "from srv.endpoints.editing import router as editing_router\n"
+                'def build_routes(base_url: str = ""):\n'
+                "    app_router = APIRouter(prefix=base_url)\n"
+                '    app_router.include_router(editing_router, prefix="/api/kernel")\n'
+                "    return app_router\n"
+            ),
+        },
+    )
+    assert ("File:srv/endpoints/editing.py", "Endpoint:POST /api/kernel/stdin") in relations(
+        graph, "EXPOSES_ROUTE"
+    )
+
+
+def test_python_mount_wrapper_empty_path_and_proxy_strip_prefix(tmp_path):
+    graph = enriched(
+        tmp_path,
+        {
+            "nginx.conf": "location /api/ { rewrite ^/api(/.*)$ $1 break; }\n",
+            "srv/skill_api.py": (
+                "from fastapi import APIRouter\n"
+                'user_router = APIRouter(prefix="/skills")\n'
+                '@user_router.get("")\n'
+                "def list_skills(): return []\n"
+            ),
+            "srv/main.py": (
+                "from fastapi import FastAPI\n"
+                "from srv.skill_api import user_router as skill_router\n"
+                "def include_with_prefix(application, router, **kwargs):\n"
+                "    application.include_router(router, **kwargs)\n"
+                "app = FastAPI()\n"
+                "include_with_prefix(app, skill_router)\n"
+            ),
+            "web/client.ts": ('export const load = () => fetch("/api/skills");\n'),
+        },
+    )
+    assert ("File:srv/skill_api.py", "Endpoint:GET /skills") in relations(graph, "EXPOSES_ROUTE")
+    assert ("File:web/client.ts", "Endpoint:GET /skills") in relations(graph, "CALLS_ROUTE")
+    assert ("File:web/client.ts", "File:srv/skill_api.py") in relations(graph, "DEPENDS_ON")
+
+
+def test_go_protobuf_references_require_matching_imported_go_package(tmp_path):
+    graph = enriched(
+        tmp_path,
+        {
+            "proto/api/v1/user.proto": (
+                'syntax = "proto3";\n'
+                "package app.api.v1;\n"
+                'option go_package = "gen/api/v1";\n'
+                "message User { string id = 1; }\n"
+            ),
+            "proto/store/inbox.proto": (
+                'syntax = "proto3";\n'
+                "package app.store;\n"
+                'option go_package = "gen/store";\n'
+                "message Inbox { string id = 1; }\n"
+            ),
+            "core/email.go": (
+                "package core\n"
+                'import (\n    storepb "example.com/app/proto/gen/store"\n'
+                '    "example.com/app/store"\n)\n'
+                "func send(i *storepb.Inbox, u *store.User) {}\n"
+            ),
+            "server/api.go": (
+                "package server\n"
+                'import v1pb "example.com/app/proto/gen/api/v1"\n'
+                "func handle(u *v1pb.User) {}\n"
+            ),
+        },
+    )
+    reads = relations(graph, "READS_CONTRACT")
+    assert ("File:server/api.go", "Contract:proto:app.api.v1.User") in reads
+    assert ("File:core/email.go", "Contract:proto:app.store.Inbox") in reads
+    assert ("File:core/email.go", "Contract:proto:app.api.v1.User") not in reads
+
+
+def test_express_wrapped_handler_and_app_use_mounted_prefix(tmp_path):
+    graph = enriched(
+        tmp_path,
+        {
+            "api/controllers/utils.ts": (
+                'import { Router } from "express";\n'
+                "const router = Router();\n"
+                "router.post(\n"
+                '  "/hash/generate",\n'
+                "  asyncHandler(async (req, res) => res.json({ ok: true })),\n"
+                ");\n"
+                "export default router;\n"
+            ),
+            "api/app.ts": (
+                'import express from "express";\n'
+                'import utilsRouter from "./controllers/utils.js";\n'
+                "const app = express();\n"
+                'app.use("/utils", utilsRouter);\n'
+            ),
+            "web/sdk.ts": (
+                'export const gen = () => fetch("/utils/hash/generate", { method: "POST" });\n'
+            ),
+        },
+    )
+    assert ("File:api/controllers/utils.ts", "Endpoint:POST /utils/hash/generate") in relations(
+        graph, "EXPOSES_ROUTE"
+    )
+    assert ("File:web/sdk.ts", "File:api/controllers/utils.ts") in relations(graph, "DEPENDS_ON")

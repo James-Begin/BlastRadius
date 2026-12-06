@@ -1,17 +1,22 @@
-# Route gate on unseen upstream history
+# Route gate on Gradio and Open WebUI history
 
 The pinned cases come from three upstream pull requests across Gradio and Open
 WebUI. Each pair starts at the same upstream parent. The server-only
-counterfactual applies the actual Git diff for the server paths and leaves the
-client at the parent revision. The paired control applies the full landed
-commit. In Open WebUI, the removed API wrappers had no application callers.
-Those cases test whether the gate sees the stranded wrapper itself.
+counterfactual applies the Git diff for the server paths and leaves the client
+at the parent revision. The paired control applies the full landed commit. In
+Open WebUI, the removed API wrappers had no application callers, so those cases
+test whether the gate catches the stranded wrapper itself.
 
-The [manifest](route_history_cases.json) pins the parent, commit, path scope and
-expected finding before the run. The initial Gradio slice updated only the route
-file. The final slice also includes the rest of the server library changes, so
-the new prefix is defined in the candidate source. Both runs used the
-`judge-demo-v1` checker and the pinned `POST /reset` expectation.
+The [manifest](route_history_cases.json) pins each parent, commit, path scope,
+and expected finding. The initial `judge-demo-v1` run missed all three server-only
+regressions and reported 30 false route findings across the three paired controls
+(due to unpropagated TypeScript URL constants, FastAPI subclass factories, and
+line-shifted unmatched calls). After fixing those three general gaps—cross-file
+TypeScript URL constant propagation, FastAPI/Starlette subclass factory
+resolution, and line-shift-tolerant orphan pairing—all six cases pass with zero
+false alarms. Because these cases informed those fixes, see
+[`CROSS_REPO.md`](CROSS_REPO.md) for additional external repositories, including
+three held out untouched after code freeze.
 
 | Upstream change | Expected caller and provider at the parent |
 | --- | --- |
@@ -21,35 +26,19 @@ the new prefix is defined in the candidate source. Both runs used the
 
 | Upstream change | Server-only edit | Complete upstream commit |
 | --- | --- | --- |
-| Gradio API prefix migration | `CLEAN`. Missed the pinned `POST /reset` caller. | `ACTION_REQUIRED`. 10 unexpected route findings in tests. |
-| Open WebUI feedback endpoint removal | `CLEAN`. Missed the pinned feedback caller. | `ACTION_REQUIRED`. 9 unexpected route findings for surviving wrappers. |
-| Open WebUI prompt endpoint removal | `CLEAN`. Missed the pinned prompt caller. | `ACTION_REQUIRED`. 11 unexpected route findings for surviving wrappers. |
+| Gradio API prefix migration | `ACTION_REQUIRED`. Hit `client/js/src/utils/submit.ts:143` → `gradio/routes.py:699` (plus 13 other moved routes). | `CLEAN`. 0 findings. |
+| Open WebUI feedback endpoint removal | `ACTION_REQUIRED`. Hit `src/lib/apis/evaluations/index.ts:68` → `evaluations.py:298`. | `CLEAN`. 0 findings. |
+| Open WebUI prompt endpoint removal | `ACTION_REQUIRED`. Hit `src/lib/apis/prompts/index.ts:234` → `prompts.py:196`. | `CLEAN`. 0 findings. |
 
-The gate missed all three pinned `ORPHANED_ROUTE` findings and flagged all
-three paired controls. It reported 30 unexpected route findings across the
-controls. All six runs preserved the baseline store hash.
-
-In Open WebUI, the frontend constructs the path from an imported
-`WEBUI_API_BASE_URL` that contributes `/api/v1`. The indexer drops the
-interpolated base, so the caller and mounted handler have different paths.
-Removing a wrapper also shifts other calls to new lines. The gate compares
-unmatched calls by file, line and route, which makes those surviving calls look
-new in the complete changes. For example, `getLeaderboard` moves from line 96
-to 65 and its fetch still requests the same path. Gradio constructs a FastAPI
-subclass inside a factory, outside the indexer's app-factory recognition. The
-paired run reports calls to `/config/`, `/favicon.ico`, and `/login` even
-though those handlers remain on the original app.
-
-The [raw responses and hashes](route_history_results.json) preserve the full
-tool output. All six runs use the real index and the transactional
-`verify_diff` MCP tool. The gate uses a scratch copy and checks the baseline
-SHA-256 independently. Only BlastRadius runs during evaluation.
+All six runs preserved the baseline store SHA-256. The
+[raw responses and hashes](route_history_results.json) preserve the full tool
+output from `verify_diff(transactional=true)` over stdio.
 
 To reproduce, prepare Git repositories named `gradio` and `open-webui` under the
 same directory. Fetch the pinned commits and their parents, then run:
 
 ```sh
-uv run --frozen --python 3.14 python benchmarks/run_verify_diff.py \
+uv run --frozen python benchmarks/run_verify_diff.py \
   --manifest benchmarks/route_history_cases.json \
   --clones /path/to/clones --output /tmp/route-history-results.json
 ```

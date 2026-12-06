@@ -1,5 +1,263 @@
 {
-  "schema_version": 1,
+  "edges": [
+    {
+      "properties": {
+        "confidence": "heuristic",
+        "evidence": "POST /checkout",
+        "file": "web/checkout.ts",
+        "kind": "http",
+        "line": 2,
+        "resolution": "method-path"
+      },
+      "source": "File:web/checkout.ts",
+      "target": "File:api/main.py",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "properties": {
+        "confidence": "heuristic",
+        "evidence": "reads environment key CHECKOUT_ENABLED",
+        "file": "api/main.py",
+        "has_default": true,
+        "kind": "env",
+        "line": 16,
+        "resolution": "env-key"
+      },
+      "source": "File:api/main.py",
+      "target": "File:.env.example",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "properties": {
+        "confidence": "heuristic",
+        "evidence": "reads environment key CHECKOUT_ENABLED",
+        "file": "api/main.py",
+        "has_default": true,
+        "kind": "env",
+        "line": 16,
+        "resolution": "env-key"
+      },
+      "source": "File:api/main.py",
+      "target": "File:compose.yaml",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "properties": {
+        "evidence": "POST /checkout",
+        "file": "api/main.py",
+        "line": 14
+      },
+      "source": "File:api/main.py",
+      "target": "Endpoint:POST /checkout",
+      "type": "EXPOSES_ROUTE"
+    },
+    {
+      "properties": {
+        "evidence": "POST /checkout",
+        "file": "web/checkout.ts",
+        "line": 2
+      },
+      "source": "File:web/checkout.ts",
+      "target": "Endpoint:POST /checkout",
+      "type": "CALLS_ROUTE"
+    },
+    {
+      "properties": {
+        "evidence": "declares environment key CHECKOUT_ENABLED",
+        "file": ".env.example",
+        "line": 1
+      },
+      "source": "File:.env.example",
+      "target": "EnvVar:CHECKOUT_ENABLED",
+      "type": "DECLARES_ENV"
+    },
+    {
+      "properties": {
+        "evidence": "declares environment key CHECKOUT_ENABLED",
+        "file": "compose.yaml",
+        "line": 5
+      },
+      "source": "File:compose.yaml",
+      "target": "EnvVar:CHECKOUT_ENABLED",
+      "type": "DECLARES_ENV"
+    },
+    {
+      "properties": {
+        "evidence": "declares environment key PAYMENT_API_KEY",
+        "file": ".env.example",
+        "line": 2
+      },
+      "source": "File:.env.example",
+      "target": "EnvVar:PAYMENT_API_KEY",
+      "type": "DECLARES_ENV"
+    },
+    {
+      "properties": {
+        "evidence": "declares function checkout",
+        "file": "api/main.py",
+        "line": 15
+      },
+      "source": "File:api/main.py",
+      "target": "Symbol:api/main.py:checkout:15",
+      "type": "DECLARES"
+    },
+    {
+      "properties": {
+        "evidence": "declares function checkout",
+        "file": "web/checkout.ts",
+        "line": 1
+      },
+      "source": "File:web/checkout.ts",
+      "target": "Symbol:web/checkout.ts:checkout:1",
+      "type": "DECLARES"
+    },
+    {
+      "properties": {
+        "evidence": "declares function placeOrder",
+        "file": "web/app.ts",
+        "line": 3
+      },
+      "source": "File:web/app.ts",
+      "target": "Symbol:web/app.ts:placeOrder:3",
+      "type": "DECLARES"
+    },
+    {
+      "properties": {
+        "evidence": "declares function test_checkout_total",
+        "file": "tests/test_checkout.py",
+        "line": 4
+      },
+      "source": "File:tests/test_checkout.py",
+      "target": "Symbol:tests/test_checkout.py:test_checkout_total:4",
+      "type": "DECLARES"
+    },
+    {
+      "properties": {
+        "evidence": "declares function total",
+        "file": "api/pricing.py",
+        "line": 1
+      },
+      "source": "File:api/pricing.py",
+      "target": "Symbol:api/pricing.py:total:1",
+      "type": "DECLARES"
+    },
+    {
+      "properties": {
+        "evidence": "imports ./checkout",
+        "file": "web/app.ts",
+        "kind": "import",
+        "line": 1
+      },
+      "source": "File:web/app.ts",
+      "target": "File:web/checkout.ts",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "properties": {
+        "evidence": "imports ./checkout",
+        "file": "web/app.ts",
+        "line": 1
+      },
+      "source": "File:web/app.ts",
+      "target": "File:web/checkout.ts",
+      "type": "IMPORTS"
+    },
+    {
+      "properties": {
+        "evidence": "imports api.main",
+        "file": "tests/test_checkout.py",
+        "kind": "import",
+        "line": 1
+      },
+      "source": "File:tests/test_checkout.py",
+      "target": "File:api/__init__.py",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "properties": {
+        "evidence": "imports api.main",
+        "file": "tests/test_checkout.py",
+        "kind": "import",
+        "line": 1
+      },
+      "source": "File:tests/test_checkout.py",
+      "target": "File:api/main.py",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "properties": {
+        "evidence": "imports api.main",
+        "file": "tests/test_checkout.py",
+        "line": 1
+      },
+      "source": "File:tests/test_checkout.py",
+      "target": "File:api/__init__.py",
+      "type": "IMPORTS"
+    },
+    {
+      "properties": {
+        "evidence": "imports api.main",
+        "file": "tests/test_checkout.py",
+        "line": 1
+      },
+      "source": "File:tests/test_checkout.py",
+      "target": "File:api/main.py",
+      "type": "IMPORTS"
+    },
+    {
+      "properties": {
+        "evidence": "imports pricing",
+        "file": "api/main.py",
+        "kind": "import",
+        "line": 9
+      },
+      "source": "File:api/main.py",
+      "target": "File:api/__init__.py",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "properties": {
+        "evidence": "imports pricing",
+        "file": "api/main.py",
+        "kind": "import",
+        "line": 9
+      },
+      "source": "File:api/main.py",
+      "target": "File:api/pricing.py",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "properties": {
+        "evidence": "imports pricing",
+        "file": "api/main.py",
+        "line": 9
+      },
+      "source": "File:api/main.py",
+      "target": "File:api/__init__.py",
+      "type": "IMPORTS"
+    },
+    {
+      "properties": {
+        "evidence": "imports pricing",
+        "file": "api/main.py",
+        "line": 9
+      },
+      "source": "File:api/main.py",
+      "target": "File:api/pricing.py",
+      "type": "IMPORTS"
+    },
+    {
+      "properties": {
+        "evidence": "reads environment key CHECKOUT_ENABLED",
+        "file": "api/main.py",
+        "has_default": true,
+        "line": 16
+      },
+      "source": "File:api/main.py",
+      "target": "EnvVar:CHECKOUT_ENABLED",
+      "type": "READS_ENV"
+    }
+  ],
   "metadata": {
     "indexer": "blastradius",
     "repository": "checkout",
@@ -165,262 +423,7 @@
       }
     }
   ],
-  "edges": [
-    {
-      "source": "File:web/checkout.ts",
-      "type": "DEPENDS_ON",
-      "target": "File:api/main.py",
-      "properties": {
-        "confidence": "heuristic",
-        "evidence": "POST /checkout",
-        "file": "web/checkout.ts",
-        "kind": "http",
-        "line": 2,
-        "resolution": "method-path"
-      }
-    },
-    {
-      "source": "File:api/main.py",
-      "type": "DEPENDS_ON",
-      "target": "File:.env.example",
-      "properties": {
-        "confidence": "heuristic",
-        "evidence": "reads environment key CHECKOUT_ENABLED",
-        "file": "api/main.py",
-        "kind": "env",
-        "line": 16,
-        "resolution": "env-key"
-      }
-    },
-    {
-      "source": "File:api/main.py",
-      "type": "DEPENDS_ON",
-      "target": "File:compose.yaml",
-      "properties": {
-        "confidence": "heuristic",
-        "evidence": "reads environment key CHECKOUT_ENABLED",
-        "file": "api/main.py",
-        "kind": "env",
-        "line": 16,
-        "resolution": "env-key"
-      }
-    },
-    {
-      "source": "File:api/main.py",
-      "type": "EXPOSES_ROUTE",
-      "target": "Endpoint:POST /checkout",
-      "properties": {
-        "evidence": "POST /checkout",
-        "file": "api/main.py",
-        "line": 14
-      }
-    },
-    {
-      "source": "File:web/checkout.ts",
-      "type": "CALLS_ROUTE",
-      "target": "Endpoint:POST /checkout",
-      "properties": {
-        "evidence": "POST /checkout",
-        "file": "web/checkout.ts",
-        "line": 2
-      }
-    },
-    {
-      "source": "File:.env.example",
-      "type": "DECLARES_ENV",
-      "target": "EnvVar:CHECKOUT_ENABLED",
-      "properties": {
-        "evidence": "declares environment key CHECKOUT_ENABLED",
-        "file": ".env.example",
-        "line": 1
-      }
-    },
-    {
-      "source": "File:compose.yaml",
-      "type": "DECLARES_ENV",
-      "target": "EnvVar:CHECKOUT_ENABLED",
-      "properties": {
-        "evidence": "declares environment key CHECKOUT_ENABLED",
-        "file": "compose.yaml",
-        "line": 5
-      }
-    },
-    {
-      "source": "File:.env.example",
-      "type": "DECLARES_ENV",
-      "target": "EnvVar:PAYMENT_API_KEY",
-      "properties": {
-        "evidence": "declares environment key PAYMENT_API_KEY",
-        "file": ".env.example",
-        "line": 2
-      }
-    },
-    {
-      "source": "File:api/main.py",
-      "type": "DECLARES",
-      "target": "Symbol:api/main.py:checkout:15",
-      "properties": {
-        "evidence": "declares function checkout",
-        "file": "api/main.py",
-        "line": 15
-      }
-    },
-    {
-      "source": "File:web/checkout.ts",
-      "type": "DECLARES",
-      "target": "Symbol:web/checkout.ts:checkout:1",
-      "properties": {
-        "evidence": "declares function checkout",
-        "file": "web/checkout.ts",
-        "line": 1
-      }
-    },
-    {
-      "source": "File:web/app.ts",
-      "type": "DECLARES",
-      "target": "Symbol:web/app.ts:placeOrder:3",
-      "properties": {
-        "evidence": "declares function placeOrder",
-        "file": "web/app.ts",
-        "line": 3
-      }
-    },
-    {
-      "source": "File:tests/test_checkout.py",
-      "type": "DECLARES",
-      "target": "Symbol:tests/test_checkout.py:test_checkout_total:4",
-      "properties": {
-        "evidence": "declares function test_checkout_total",
-        "file": "tests/test_checkout.py",
-        "line": 4
-      }
-    },
-    {
-      "source": "File:api/pricing.py",
-      "type": "DECLARES",
-      "target": "Symbol:api/pricing.py:total:1",
-      "properties": {
-        "evidence": "declares function total",
-        "file": "api/pricing.py",
-        "line": 1
-      }
-    },
-    {
-      "source": "File:web/app.ts",
-      "type": "DEPENDS_ON",
-      "target": "File:web/checkout.ts",
-      "properties": {
-        "evidence": "imports ./checkout",
-        "file": "web/app.ts",
-        "kind": "import",
-        "line": 1
-      }
-    },
-    {
-      "source": "File:web/app.ts",
-      "type": "IMPORTS",
-      "target": "File:web/checkout.ts",
-      "properties": {
-        "evidence": "imports ./checkout",
-        "file": "web/app.ts",
-        "line": 1
-      }
-    },
-    {
-      "source": "File:tests/test_checkout.py",
-      "type": "DEPENDS_ON",
-      "target": "File:api/__init__.py",
-      "properties": {
-        "evidence": "imports api.main",
-        "file": "tests/test_checkout.py",
-        "kind": "import",
-        "line": 1
-      }
-    },
-    {
-      "source": "File:tests/test_checkout.py",
-      "type": "DEPENDS_ON",
-      "target": "File:api/main.py",
-      "properties": {
-        "evidence": "imports api.main",
-        "file": "tests/test_checkout.py",
-        "kind": "import",
-        "line": 1
-      }
-    },
-    {
-      "source": "File:tests/test_checkout.py",
-      "type": "IMPORTS",
-      "target": "File:api/__init__.py",
-      "properties": {
-        "evidence": "imports api.main",
-        "file": "tests/test_checkout.py",
-        "line": 1
-      }
-    },
-    {
-      "source": "File:tests/test_checkout.py",
-      "type": "IMPORTS",
-      "target": "File:api/main.py",
-      "properties": {
-        "evidence": "imports api.main",
-        "file": "tests/test_checkout.py",
-        "line": 1
-      }
-    },
-    {
-      "source": "File:api/main.py",
-      "type": "DEPENDS_ON",
-      "target": "File:api/__init__.py",
-      "properties": {
-        "evidence": "imports pricing",
-        "file": "api/main.py",
-        "kind": "import",
-        "line": 9
-      }
-    },
-    {
-      "source": "File:api/main.py",
-      "type": "DEPENDS_ON",
-      "target": "File:api/pricing.py",
-      "properties": {
-        "evidence": "imports pricing",
-        "file": "api/main.py",
-        "kind": "import",
-        "line": 9
-      }
-    },
-    {
-      "source": "File:api/main.py",
-      "type": "IMPORTS",
-      "target": "File:api/__init__.py",
-      "properties": {
-        "evidence": "imports pricing",
-        "file": "api/main.py",
-        "line": 9
-      }
-    },
-    {
-      "source": "File:api/main.py",
-      "type": "IMPORTS",
-      "target": "File:api/pricing.py",
-      "properties": {
-        "evidence": "imports pricing",
-        "file": "api/main.py",
-        "line": 9
-      }
-    },
-    {
-      "source": "File:api/main.py",
-      "type": "READS_ENV",
-      "target": "EnvVar:CHECKOUT_ENABLED",
-      "properties": {
-        "evidence": "reads environment key CHECKOUT_ENABLED",
-        "file": "api/main.py",
-        "line": 16
-      }
-    }
-  ],
+  "schema_version": 1,
   "warnings": [
     "Environment dependencies match unscoped key names; service ownership is unverified",
     "HTTP dependencies match static method/path pairs; service origins are unverified"

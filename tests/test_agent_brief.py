@@ -756,3 +756,130 @@ def test_code_first_whole_file_extends_jsx_and_zero_harm_gate(
     assert vd_clean["broken_symbols"] == []
     assert "Gate: CLEAN (0 blocking hazards)" in vd_clean["brief"]
     assert "do not revert it" in vd_clean["brief"]
+
+
+def test_diff_gate_ignores_deleted_callers_and_unrelated_sibling_methods(tmp_path: Path) -> None:
+    from blastradius.pipeline import build_graph
+
+    repo = tmp_path / "frontend_refactor"
+    (repo / "ui").mkdir(parents=True)
+    (repo / "sdk").mkdir(parents=True)
+    (repo / "ui/Reviews.styled.ts").write_text("export const AskAIButton = () => 'btn';\n")
+    (repo / "ui/Reviews.tsx").write_text(
+        "import { AskAIButton } from './Reviews.styled';\n"
+        "export function Reviews() { return AskAIButton(); }\n"
+    )
+    (repo / "sdk/CancelablePromise.ts").write_text(
+        "export class CancelablePromise {\n"
+        "  finally(cb: () => void) { cb(); }\n"
+        "  cancel() { return true; }\n"
+        "}\n"
+    )
+    (repo / "sdk/helper.ts").write_text("export function fetchWidget() { return 1; }\n")
+    (repo / "sdk/consumer.ts").write_text(
+        "import { fetchWidget } from './helper';\nexport const run = () => fetchWidget();\n"
+    )
+    for args in (
+        ("init", "-q"),
+        ("config", "user.email", "test@example.com"),
+        ("config", "user.name", "Test"),
+        ("add", "."),
+        ("commit", "-q", "-m", "initial"),
+    ):
+        _git(repo, *args)
+    g = build_graph(repo, history=False)
+    db = tmp_path / "refactor.rl"
+    write_graph(g, db)
+
+    # Deleting both component and styled file, plus replacing CancelablePromise with an unrelated
+    # sibling that uses reader.cancel() and try/finally, should not trigger REMOVED_SYMBOL.
+    (repo / "ui/Reviews.styled.ts").unlink()
+    (repo / "ui/Reviews.tsx").unlink()
+    (repo / "sdk/CancelablePromise.ts").unlink()
+    (repo / "sdk/serverSentEvents.gen.ts").write_text(
+        "export async function stream(reader: { cancel: () => void }) {\n"
+        "  try { reader.cancel(); } finally { /* done */ }\n"
+        "}\n"
+    )
+    clean = build_agent_brief(db, repository=repo, diff_base="HEAD", max_tokens=1600)
+    assert clean["broken_symbols"] == []
+    assert "Gate: CLEAN (0 blocking hazards)" in clean["brief"]
+
+    # Removing a symbol that a surviving importer still calls must still trigger ACTION REQUIRED.
+    (repo / "sdk/helper.ts").write_text("export function otherHelper() { return 2; }\n")
+    broken = build_agent_brief(db, repository=repo, diff_base="HEAD", max_tokens=1600)
+    assert "sdk/helper.ts:fetchWidget" in broken["broken_symbols"]
+    assert "Gate: ACTION REQUIRED" in broken["brief"]
+
+
+def test_diff_gate_does_not_cross_match_rust_crate_test_stems(tmp_path: Path) -> None:
+    from blastradius.pipeline import build_graph
+
+    repo = tmp_path / "rust_workspace"
+    (repo / "rust/frontend/src").mkdir(parents=True)
+    (repo / "rust/sysdb/src").mkdir(parents=True)
+    (repo / "rust/frontend/src/server.rs").write_text(
+        "pub async fn get_collection_by_crn() {}\npub async fn get_collection() {}\n"
+    )
+    (repo / "rust/sysdb/src/test_sysdb.rs").write_text("pub async fn get_collection_by_crn() {}\n")
+    for args in (
+        ("init", "-q"),
+        ("config", "user.email", "test@example.com"),
+        ("config", "user.name", "Test"),
+        ("add", "."),
+        ("commit", "-q", "-m", "initial"),
+    ):
+        _git(repo, *args)
+    g = build_graph(repo, history=False)
+    db = tmp_path / "rust_ws.rl"
+    write_graph(g, db)
+
+    (repo / "rust/frontend/src/server.rs").write_text("pub async fn get_collection() {}\n")
+    res = build_agent_brief(db, repository=repo, diff_base="HEAD", max_tokens=1600)
+    assert res["broken_symbols"] == []
+    assert "Gate: CLEAN (0 blocking hazards)" in res["brief"]
+
+
+def test_diff_gate_skips_go_cross_package_same_name_method_collision(tmp_path: Path) -> None:
+    from blastradius.pipeline import build_graph
+
+    repo = tmp_path / "go_workspace"
+    (repo / "internal/service").mkdir(parents=True)
+    (repo / "internal/admin").mkdir(parents=True)
+    (repo / "go.mod").write_text("module example.com/app\n\ngo 1.22\n")
+    (repo / "internal/service/system.go").write_text(
+        "package service\n"
+        "type SystemService struct{}\n"
+        "func (s *SystemService) ListVars() []string { return nil }\n"
+        "func (s *SystemService) Keep() {}\n"
+    )
+    (repo / "internal/admin/service.go").write_text(
+        "package admin\n"
+        "type AdminService struct{}\n"
+        "func (s *AdminService) ListVars() []string { return nil }\n"
+    )
+    (repo / "internal/admin/handler.go").write_text(
+        "package admin\n"
+        'import "example.com/app/internal/service"\n'
+        "var _ = service.SystemService{}\n"
+        "type Handler struct { service *AdminService }\n"
+        "func (h *Handler) Handle() { _ = h.service.ListVars() }\n"
+    )
+    for args in (
+        ("init", "-q"),
+        ("config", "user.email", "test@example.com"),
+        ("config", "user.name", "Test"),
+        ("add", "."),
+        ("commit", "-q", "-m", "initial"),
+    ):
+        _git(repo, *args)
+    g = build_graph(repo, history=False)
+    db = tmp_path / "go_ws.rl"
+    write_graph(g, db)
+
+    (repo / "internal/service/system.go").write_text(
+        "package service\ntype SystemService struct{}\nfunc (s *SystemService) Keep() {}\n"
+    )
+    res = build_agent_brief(db, repository=repo, diff_base="HEAD", max_tokens=1600)
+    assert res["broken_symbols"] == []
+    assert "Gate: CLEAN (0 blocking hazards)" in res["brief"]

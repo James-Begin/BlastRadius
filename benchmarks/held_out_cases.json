@@ -1,0 +1,87 @@
+{
+  "method": "Strictly zero-touch final held-out evaluation after pass 3 across three brand-new repositories never inspected or run through BlastRadius (PrefectHQ/prefect, mlflow/mlflow, prometheus/prometheus). Manifest pinned purely from upstream GitHub diffs before cloning or running BlastRadius; no code changes after running.",
+  "cases": [
+    {
+      "id": "prefect-admin-server-only",
+      "cohort": "held-out counterfactual",
+      "repository": "PrefectHQ/prefect",
+      "clone": "prefect",
+      "parent": "eb6aec27487e3de2f1329b616f16e477136d6aee",
+      "commit": "c0a8ea59c11487786b87c1bbc18a04b8fada97b8",
+      "paths": [
+        "src/prefect/server/api/admin.py"
+      ],
+      "why": "Upstream PR #20515 removes POST /admin/database/clear, /drop, and /create from PrefectRouter(prefix='/admin') while tests/server/api/test_admin.py still calls /admin/database/clear.",
+      "expected": {
+        "ORPHANED_ROUTE": [
+          "/admin/database/clear"
+        ]
+      }
+    },
+    {
+      "id": "prefect-admin-paired",
+      "cohort": "held-out historical",
+      "repository": "PrefectHQ/prefect",
+      "clone": "prefect",
+      "parent": "eb6aec27487e3de2f1329b616f16e477136d6aee",
+      "commit": "c0a8ea59c11487786b87c1bbc18a04b8fada97b8",
+      "why": "Full upstream PR #20515 removes the old admin routes from server, client route literal list, and tests together.",
+      "expected": {}
+    },
+    {
+      "id": "mlflow-perms-server-only",
+      "cohort": "held-out counterfactual",
+      "repository": "mlflow/mlflow",
+      "clone": "mlflow",
+      "parent": "30dff22d2b02b922cf7be9c6a7837439410ce162",
+      "commit": "fc45c72e11301bd0321d748a59dbc8f450e2eca2",
+      "paths": [
+        "mlflow/server/auth/__init__.py",
+        "mlflow/server/auth/routes.py"
+      ],
+      "why": "Upstream PR #23337 removes legacy per-resource permission endpoints from MLflow's auth server while tests/server/auth/test_auth.py, client.py, and admin/api.ts still call them.",
+      "expected": {
+        "ORPHANED_ROUTE": [
+          "/experiments/permissions/"
+        ]
+      }
+    },
+    {
+      "id": "mlflow-perms-paired",
+      "cohort": "held-out historical",
+      "repository": "mlflow/mlflow",
+      "clone": "mlflow",
+      "parent": "30dff22d2b02b922cf7be9c6a7837439410ce162",
+      "commit": "fc45c72e11301bd0321d748a59dbc8f450e2eca2",
+      "why": "Full upstream PR #23337 removes the legacy permission endpoints from server, Python client, TS UI, and tests together.",
+      "expected": {}
+    },
+    {
+      "id": "prometheus-series-server-only",
+      "cohort": "held-out counterfactual",
+      "repository": "prometheus/prometheus",
+      "clone": "prometheus",
+      "parent": "cfeb9c45e1720b6a7da6a44ced9e822b08b0f979",
+      "commit": "d81310dc4b3ed96ca02fd664a8695b0a30b254fd",
+      "paths": [
+        "web/api/v1/api.go"
+      ],
+      "why": "Upstream PR #18083 removes DELETE /api/v1/series from web/api/v1/api.go while api_test.go and web_test.go still exercise DELETE /series.",
+      "expected": {
+        "ORPHANED_ROUTE": [
+          "/series"
+        ]
+      }
+    },
+    {
+      "id": "prometheus-series-paired",
+      "cohort": "held-out historical",
+      "repository": "prometheus/prometheus",
+      "clone": "prometheus",
+      "parent": "cfeb9c45e1720b6a7da6a44ced9e822b08b0f979",
+      "commit": "d81310dc4b3ed96ca02fd664a8695b0a30b254fd",
+      "why": "Full upstream PR #18083 removes DELETE /api/v1/series from api.go, OpenAPI specs, and tests together.",
+      "expected": {}
+    }
+  ]
+}

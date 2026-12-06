@@ -599,3 +599,323 @@ def test_fastapi_add_api_route_locust_client_and_leading_ts_base_url(tmp_path):
     assert ("File:backend/locustperf.py", "Endpoint:GET /health") in calls
     assert ("File:backend/locustperf.py", "Endpoint:GET /sources_list") in calls
     assert ("File:frontend/PostProcessing.ts", "Endpoint:POST /post_processing") in calls
+
+
+def test_fastapi_subclass_and_sveltekit_exported_url_const_routes(tmp_path):
+    write(
+        tmp_path,
+        "backend/routes.py",
+        "from fastapi import FastAPI\n"
+        "class App(FastAPI):\n"
+        "    @staticmethod\n"
+        "    def create_app():\n"
+        "        app = App()\n"
+        '        @app.post("/reset")\n'
+        "        def reset(): return {}\n"
+        '        @app.get("/config/")\n'
+        "        def cfg(): return {}\n"
+        "        return app\n",
+    )
+    write(tmp_path, "svelte.config.js", "export default { kit: {} };\n")
+    write(tmp_path, "tsconfig.json", '{"extends": "./.svelte-kit/tsconfig.json"}\n')
+    write(
+        tmp_path,
+        "src/lib/constants.ts",
+        "export const WEBUI_BASE_URL = browser ? 'http://localhost:8080' : '';\n"
+        "export const WEBUI_API_BASE_URL = `${WEBUI_BASE_URL}/api/v1`;\n",
+    )
+    write(
+        tmp_path,
+        "src/lib/index.ts",
+        "export { WEBUI_API_BASE_URL } from './constants';\n",
+    )
+    write(
+        tmp_path,
+        "src/lib/apis/evaluations/index.ts",
+        "import { WEBUI_API_BASE_URL } from '$lib/constants';\n"
+        "import * as lib from '$lib';\n"
+        "export const getAll = () => fetch(`${WEBUI_API_BASE_URL}/evaluations/feedbacks/all`);\n"
+        "export const getBoard = () =>\n"
+        "  fetch(lib.WEBUI_API_BASE_URL + '/evaluations/leaderboard');\n",
+    )
+    graph = index_repository(tmp_path)
+    exposes = {(e.source, e.target) for e in graph.edges if e.type == "EXPOSES_ROUTE"}
+    calls = {(e.source, e.target) for e in graph.edges if e.type == "CALLS_ROUTE"}
+    imports = {(e.source, e.target) for e in graph.edges if e.type == "IMPORTS"}
+    assert ("File:backend/routes.py", "Endpoint:POST /reset") in exposes
+    assert ("File:backend/routes.py", "Endpoint:GET /config/") in exposes
+    assert ("File:src/lib/apis/evaluations/index.ts", "File:src/lib/constants.ts") in imports
+    assert (
+        "File:src/lib/apis/evaluations/index.ts",
+        "Endpoint:GET /api/v1/evaluations/feedbacks/all",
+    ) in calls
+    assert (
+        "File:src/lib/apis/evaluations/index.ts",
+        "Endpoint:GET /api/v1/evaluations/leaderboard",
+    ) in calls
+
+
+def test_rust_axum_routes_and_openapi_fetch_uppercase_client_calls(tmp_path):
+    write(
+        tmp_path,
+        "rust/frontend/src/server.rs",
+        "fn app() -> Router {\n"
+        "    Router::new()\n"
+        '        .route("/api/v2/collections/{crn}", get(get_collection_by_crn))\n'
+        "        .route(\n"
+        '            "/api/v2/items",\n'
+        "            axum::routing::get(list_items).post(create_item),\n"
+        "        )\n"
+        "}\n",
+    )
+    write(
+        tmp_path,
+        "web/requests.ts",
+        "export function send(req: unknown) {\n"
+        '  return getClient().POST("/api/v2/items", { body: req });\n'
+        "}\n"
+        "export function readCache(cache: Map<string, string>) {\n"
+        '  return cache.get("/not/an/http/call");\n'
+        "}\n",
+    )
+    graph = index_repository(tmp_path)
+    exposes = {(e.source, e.target) for e in graph.edges if e.type == "EXPOSES_ROUTE"}
+    calls = {(e.source, e.target) for e in graph.edges if e.type == "CALLS_ROUTE"}
+    assert ("File:rust/frontend/src/server.rs", "Endpoint:GET /api/v2/collections/{crn}") in exposes
+    assert ("File:rust/frontend/src/server.rs", "Endpoint:GET /api/v2/items") in exposes
+    assert ("File:rust/frontend/src/server.rs", "Endpoint:POST /api/v2/items") in exposes
+    assert ("File:web/requests.ts", "Endpoint:POST /api/v2/items") in calls
+    assert ("File:web/requests.ts", "Endpoint:GET /not/an/http/call") not in calls
+
+
+def test_ts_object_urls_fetch_wrappers_nginx_proxy_and_py_fstring_client(tmp_path):
+    write(
+        tmp_path,
+        "deployment/nginx/app.conf.template",
+        "location /api/ {\n    rewrite ^/api(/.*)$ $1 break;\n    proxy_pass http://api:8080;\n}\n",
+    )
+    write(
+        tmp_path,
+        "backend/api.py",
+        "from fastapi import APIRouter\n"
+        'user_router = APIRouter(prefix="/skills")\n'
+        '@user_router.get("")\n'
+        "def list_skills(): return []\n"
+        '@user_router.post("/custom/batch")\n'
+        "def batch(): return {}\n"
+        '@user_router.get("/custom/{skill_id}/versions")\n'
+        "def versions(skill_id: str): return []\n",
+    )
+    write(
+        tmp_path,
+        "backend/http_client.py",
+        "import httpx\n"
+        "class _Proxy:\n"
+        "    def __getattr__(self, name):\n"
+        "        return getattr(httpx.Client(), name)\n"
+        "client = _Proxy()\n",
+    )
+    write(
+        tmp_path,
+        "backend/test_skills.py",
+        "import os\n"
+        "from backend.http_client import client\n"
+        'API_URL = os.environ["API_URL"]\n'
+        "def check(skill_id: str):\n"
+        '    return client.get(f"{API_URL}/skills/custom/{skill_id}/versions")\n',
+    )
+    write(
+        tmp_path,
+        "web/src/lib/fetcher.ts",
+        "export const errorHandlingFetcher = async <T>(url: string): Promise<T> =>\n"
+        "  (await fetch(url)).json();\n"
+        "export async function errorHandlingFetchWith<T>(\n"
+        "  url: string, init: RequestInit\n"
+        "): Promise<T> {\n"
+        "  return (await fetch(url, init)).json();\n"
+        "}\n",
+    )
+    write(
+        tmp_path,
+        "web/src/lib/swr-keys.ts",
+        "export const SWR_KEYS = {\n"
+        '  userSkills: "/api/skills",\n'
+        "  userSkill: (id: string) => `/api/skills/${id}`,\n"
+        "} as const;\n",
+    )
+    write(
+        tmp_path,
+        "web/src/lib/skills/api.ts",
+        'import { errorHandlingFetcher, errorHandlingFetchWith } from "../fetcher";\n'
+        'import { SWR_KEYS } from "../swr-keys";\n'
+        "function send<T>(url: string, method: string, body?: unknown): Promise<T> {\n"
+        "  if (body === undefined) return errorHandlingFetchWith<T>(url, { method });\n"
+        "  return errorHandlingFetchWith<T>(url, { method, body: JSON.stringify(body) });\n"
+        "}\n"
+        "export function uploadBatch(body: unknown) {\n"
+        '  return send(`${SWR_KEYS.userSkills}/custom/batch`, "POST", body);\n'
+        "}\n"
+        "export function useSkills() {\n"
+        "  return useSWR(SWR_KEYS.userSkills, errorHandlingFetcher);\n"
+        "}\n",
+    )
+    graph = index_repository(tmp_path)
+    exposes = {(e.source, e.target) for e in graph.edges if e.type == "EXPOSES_ROUTE"}
+    calls = {(e.source, e.target) for e in graph.edges if e.type == "CALLS_ROUTE"}
+    assert ("File:backend/api.py", "Endpoint:GET /skills") in exposes
+    assert ("File:backend/api.py", "Endpoint:POST /skills/custom/batch") in exposes
+    assert ("File:web/src/lib/skills/api.ts", "Endpoint:POST /skills/custom/batch") in calls
+    assert ("File:web/src/lib/skills/api.ts", "Endpoint:GET /skills") in calls
+    assert (
+        "File:backend/test_skills.py",
+        "Endpoint:GET /skills/custom/{skill_id}/versions",
+    ) in calls
+
+
+def test_ts_string_literal_union_and_ternary_template_url_expansion(tmp_path):
+    write(
+        tmp_path,
+        "api/routes.py",
+        "from fastapi import APIRouter\n"
+        'router = APIRouter(prefix="/plugins")\n'
+        '@router.post("/{plugin_id}/versions/{version_id}/approve")\n'
+        "def approve(plugin_id: str, version_id: str): return {}\n"
+        '@router.post("/{plugin_id}/versions/{version_id}/deny")\n'
+        "def deny(plugin_id: str, version_id: str): return {}\n"
+        '@router.post("/{plugin_id}/enable")\n'
+        "def enable(plugin_id: str): return {}\n"
+        '@router.post("/{plugin_id}/disable")\n'
+        "def disable(plugin_id: str): return {}\n",
+    )
+    write(
+        tmp_path,
+        "web/api.ts",
+        'type Decision = "approve" | "deny";\n'
+        "export function review(pluginId: string, versionId: string, decision: Decision) {\n"
+        "  return fetch(\n"
+        "    `/plugins/${pluginId}/versions/${versionId}/${decision}`,\n"
+        '    { method: "POST" },\n'
+        "  );\n"
+        "}\n"
+        "export function toggle(pluginId: string, on: boolean) {\n"
+        "  return fetch(\n"
+        '    `/plugins/${pluginId}/${on ? "enable" : "disable"}`,\n'
+        '    { method: "POST" },\n'
+        "  );\n"
+        "}\n",
+    )
+    graph = index_repository(tmp_path)
+    calls = {(e.source, e.target) for e in graph.edges if e.type == "CALLS_ROUTE"}
+    assert (
+        "File:web/api.ts",
+        "Endpoint:POST /plugins/{plugin_id}/versions/{version_id}/approve",
+    ) in calls
+    assert (
+        "File:web/api.ts",
+        "Endpoint:POST /plugins/{plugin_id}/versions/{version_id}/deny",
+    ) in calls
+    assert ("File:web/api.ts", "Endpoint:POST /plugins/{plugin_id}/enable") in calls
+    assert ("File:web/api.ts", "Endpoint:POST /plugins/{plugin_id}/disable") in calls
+
+
+def test_python_imported_url_prefix_const_and_unknown_prefix_guard(tmp_path):
+    write(tmp_path, "pkg/route_utils.py", 'API_PREFIX = "/gradio_api"\n')
+    write(
+        tmp_path,
+        "pkg/routes.py",
+        "from fastapi import FastAPI\n"
+        "app = FastAPI()\n"
+        '@app.post("/gradio_api/upload")\n'
+        "def upload(): return {}\n",
+    )
+    write(
+        tmp_path,
+        "pkg/test_routes.py",
+        "from fastapi.testclient import TestClient\n"
+        "from pkg.route_utils import API_PREFIX\n"
+        "client = TestClient(None)\n"
+        "def test_ok():\n"
+        '    client.post(f"{API_PREFIX}/upload")\n'
+        "def test_unknown_prefix(unknown_prefix: str):\n"
+        '    client.post(f"{unknown_prefix}/upload")\n',
+    )
+    graph = index_repository(tmp_path)
+    calls = {(e.source, e.target) for e in graph.edges if e.type == "CALLS_ROUTE"}
+    assert ("File:pkg/test_routes.py", "Endpoint:POST /gradio_api/upload") in calls
+    assert ("File:pkg/test_routes.py", "Endpoint:POST /upload") not in calls
+
+
+def test_go_gin_nested_group_routes_and_request_client_calls(tmp_path):
+    write(
+        tmp_path,
+        "internal/router/router.go",
+        "package router\n"
+        "func Setup(engine *gin.Engine) {\n"
+        '    v1 := engine.Group("/api/v1")\n'
+        '    system := v1.Group("/system")\n'
+        '    system.GET("/variables", listVars)\n'
+        '    system.PUT("/variables", setVar)\n'
+        '    tokens := system.Group("/tokens")\n'
+        '    tokens.GET("", listTokens)\n'
+        "}\n",
+    )
+    write(
+        tmp_path,
+        "internal/cli/cmd.go",
+        "package cli\n"
+        "func run(httpClient *HTTPClient) {\n"
+        '    httpClient.Request(1, "PUT", "/api/v1/system/variables", "api", nil, nil)\n'
+        "}\n",
+    )
+    graph = index_repository(tmp_path)
+    exposes = {(e.source, e.target) for e in graph.edges if e.type == "EXPOSES_ROUTE"}
+    calls = {(e.source, e.target) for e in graph.edges if e.type == "CALLS_ROUTE"}
+    assert ("File:internal/router/router.go", "Endpoint:GET /api/v1/system/variables") in exposes
+    assert ("File:internal/router/router.go", "Endpoint:PUT /api/v1/system/variables") in exposes
+    assert ("File:internal/router/router.go", "Endpoint:GET /api/v1/system/tokens") in exposes
+    assert ("File:internal/cli/cmd.go", "Endpoint:PUT /api/v1/system/variables") in calls
+
+
+def test_dotted_testclient_ts_class_fetch_wrapper_and_generic_request_object(tmp_path):
+    write(
+        tmp_path,
+        "api/routes.py",
+        "from fastapi import APIRouter\n"
+        "router = APIRouter()\n"
+        '@router.post("/auth/user/email")\n'
+        "def update_email(): return {}\n",
+    )
+    write(
+        tmp_path,
+        "api/routes_test.py",
+        "import fastapi\n"
+        "import fastapi.testclient\n"
+        "app = fastapi.FastAPI()\n"
+        "client = fastapi.testclient.TestClient(app)\n"
+        "def test_email():\n"
+        '    client.post("/auth/user/email", json="a@b.com")\n',
+    )
+    write(
+        tmp_path,
+        "web/client.ts",
+        "export default class BackendAPI {\n"
+        "  updateUserEmail(email: string) {\n"
+        '    return this._request("POST", "/auth/user/email", { email });\n'
+        "  }\n"
+        "  private _request(method: string, path: string, payload?: unknown) {\n"
+        "    return this._makeClientRequest(method, path, payload);\n"
+        "  }\n"
+        "  private async _makeClientRequest(method: string, path: string, payload?: unknown) {\n"
+        "    let url = buildClientUrl(path);\n"
+        "    return fetch(url, { method, body: JSON.stringify(payload) });\n"
+        "  }\n"
+        "}\n"
+        "export function resolveWorkflow(http: any) {\n"
+        '  return http.request({ url: "/internal/workflows/resolve", method: "POST" });\n'
+        "}\n",
+    )
+    graph = index_repository(tmp_path)
+    calls = {(e.source, e.target) for e in graph.edges if e.type == "CALLS_ROUTE"}
+    assert ("File:api/routes_test.py", "Endpoint:POST /auth/user/email") in calls
+    assert ("File:web/client.ts", "Endpoint:POST /auth/user/email") in calls
+    assert ("File:web/client.ts", "Endpoint:POST /internal/workflows/resolve") in calls
