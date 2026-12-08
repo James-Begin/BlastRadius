@@ -1,0 +1,68 @@
+{
+  "method": "Pin source-backed caller expectations before indexing. In each pair the server-only case applies an exact path subset from a real commit. The paired control applies the complete upstream diff. Neither server-only edit is claimed to have landed.",
+  "cases": [
+    {
+      "id": "gradio-prefix-server-only",
+      "cohort": "held-out counterfactual",
+      "repository": "gradio-app/gradio",
+      "clone": "gradio",
+      "parent": "38cf71234bf57fe9da6eea2d32b1d6e7ef35c700",
+      "commit": "2e179d35be6ed60a5a6bfc7303178d63e41781ad",
+      "paths": ["gradio"],
+      "why": "The handler moves POST /reset to /gradio_api/reset. The parent client uses fetch for POST /reset in client/js/src/utils/submit.ts. Upstream pull request #9200 updates both.",
+      "expected": {"ORPHANED_ROUTE": ["client/js/src/utils/submit.ts", "POST /reset"]}
+    },
+    {
+      "id": "gradio-prefix-paired",
+      "cohort": "held-out historical",
+      "repository": "gradio-app/gradio",
+      "clone": "gradio",
+      "parent": "38cf71234bf57fe9da6eea2d32b1d6e7ef35c700",
+      "commit": "2e179d35be6ed60a5a6bfc7303178d63e41781ad",
+      "why": "The complete prefix migration updates the JS SDK and the Python server, preserving the specific in-repository reset call.",
+      "expected": {}
+    },
+    {
+      "id": "open-webui-feedback-server-only",
+      "cohort": "held-out counterfactual",
+      "repository": "open-webui/open-webui",
+      "clone": "open-webui",
+      "parent": "557df60c3b1672c896e4ed4b59823c39f3179b0f",
+      "commit": "92e727b1fcfe69f5baff6839a7b48227d815a4be",
+      "paths": ["backend/open_webui/routers/evaluations.py"],
+      "why": "Upstream pull request #24778 removes the GET feedbacks/all handler and deletes its TypeScript API wrapper. The server-only edit leaves the callable wrapper targeting the deleted route.",
+      "expected": {"ORPHANED_ROUTE": ["src/lib/apis/evaluations/index.ts", "GET /api/v1/evaluations/feedbacks/all"]}
+    },
+    {
+      "id": "open-webui-feedback-paired",
+      "cohort": "held-out historical",
+      "repository": "open-webui/open-webui",
+      "clone": "open-webui",
+      "parent": "557df60c3b1672c896e4ed4b59823c39f3179b0f",
+      "commit": "92e727b1fcfe69f5baff6839a7b48227d815a4be",
+      "why": "Deletes the handler and its unused API wrapper in the same upstream diff.",
+      "expected": {}
+    },
+    {
+      "id": "open-webui-prompt-server-only",
+      "cohort": "held-out counterfactual",
+      "repository": "open-webui/open-webui",
+      "clone": "open-webui",
+      "parent": "c8f851bd2de3d127f1e818fc116c27174f96d3f1",
+      "commit": "b9911c8bc64e09e2bb7588f9401245c302c23083",
+      "paths": ["backend/open_webui/routers/prompts.py"],
+      "why": "Upstream pull request #24782 deletes the parameterized GET command handler and its TypeScript wrapper. The server-only edit strands that wrapper.",
+      "expected": {"ORPHANED_ROUTE": ["src/lib/apis/prompts/index.ts", "GET /api/v1/prompts/command/"]}
+    },
+    {
+      "id": "open-webui-prompt-paired",
+      "cohort": "held-out historical",
+      "repository": "open-webui/open-webui",
+      "clone": "open-webui",
+      "parent": "c8f851bd2de3d127f1e818fc116c27174f96d3f1",
+      "commit": "b9911c8bc64e09e2bb7588f9401245c302c23083",
+      "why": "The complete upstream diff removes the handler and its unused parameterized API wrapper.",
+      "expected": {}
+    }
+  ]
+}

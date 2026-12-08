@@ -1,0 +1,121 @@
+name: Core checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --python ${{ matrix.python }}
+      - run: uv run --python ${{ matrix.python }} ruff check src tests scripts
+      - run: uv run --python ${{ matrix.python }} ruff format --check src tests scripts
+      - run: uv run --python ${{ matrix.python }} pytest -q
+
+  native-judge:
+    name: Native judge demo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Pack the standalone demo
+        run: |
+          mkdir -p "$RUNNER_TEMP/judge-demo" "$RUNNER_TEMP/judge-evidence"
+          git archive --format=tar.gz --prefix=blastradius-judge/ HEAD \
+            LICENSE README.md pyproject.toml uv.lock src judge-demo \
+            > "$RUNNER_TEMP/judge-evidence/blastradius-judge.tar.gz"
+          tar -xzf "$RUNNER_TEMP/judge-evidence/blastradius-judge.tar.gz" -C "$RUNNER_TEMP/judge-demo"
+      - name: Run the checker on source edits
+        working-directory: ${{ runner.temp }}/judge-demo/blastradius-judge
+        shell: bash
+        run: |
+          uv run --frozen --python 3.12 python judge-demo/run.py \
+            --evidence "$RUNNER_TEMP/judge-evidence" | tee "$RUNNER_TEMP/judge-evidence/output.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-judge-evidence
+          path: ${{ runner.temp }}/judge-evidence
+          if-no-files-found: error
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv build --out-dir .blastradius/dist
+      - run: uv venv .blastradius/package-smoke --python 3.12
+      - run: uv pip install --python .blastradius/package-smoke/bin/python .blastradius/dist/*.whl
+      - name: Smoke-test the installed wheel outside the checkout
+        shell: bash
+        run: |
+          package_repo="$PWD"
+          package_bin="$PWD/.blastradius/package-smoke/bin/blast-radius"
+          package_work=$(mktemp -d)
+          cd "$package_work"
+          "$package_bin" --version
+          "$package_bin" index "$package_repo/examples/checkout" --no-history \
+            --db project.rl --seed project.seed.json
+          "$package_bin" impact api/pricing.py --db project.rl --hops 3
+          "$package_bin" impact EnvVar:CHECKOUT_ENABLED --db project.rl
+          "$package_bin" search checkout --db project.rl
+          "$package_bin" export export.seed.json --db project.rl
+          cmp project.seed.json export.seed.json
+
+  native-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --python 3.12
+      - run: uv run python extension/install-relate.py --destination .tools
+      - name: Install the signed first-party Git extension
+        env:
+          XDG_CONFIG_HOME: ${{ github.workspace }}/.tools/config
+          DO_NOT_TRACK: "1"
+        run: .tools/relate extension install git-to-graph
+      - name: Run the extension and MCP tests against the installed binary
+        env:
+          RELATE_BINARY: ${{ github.workspace }}/.tools/relate
+          RELATE_FIRST_PARTY_CONFIG: ${{ github.workspace }}/.tools/config
+          DO_NOT_TRACK: "1"
+        run: uv run pytest tests/test_extension.py tests/test_mcp.py -q
+
+  studio:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --python 3.12
+        working-directory: .
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run build

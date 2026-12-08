@@ -1,0 +1,217 @@
+<p align="center">
+  <img src="web/public/favicon.svg" width="76" height="76" alt="">
+</p>
+
+<h1 align="center">BlastRadius</h1>
+
+<p align="center">
+  <strong>Catch broken API calls before you merge</strong><br>
+  Check code patches against a local Relate graph for broken cross-language routes, contract mismatches, Compose env regressions, and newly reachable CVEs.
+</p>
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=_Bm_x43n6rA"><strong>Short video (60 s)</strong></a> ·
+  <a href="https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher"><strong>Live Relate WASM Cypher</strong></a> ·
+  <a href="https://github.com/James-Begin/BlastRadius/releases/tag/judge-demo-v2"><strong>Native demo (350 KB)</strong></a> ·
+  <a href="https://github.com/neo4j-labs/llm-graph-builder/issues/1660"><strong>Upstream issue #1660</strong></a> ·
+  <a href="https://github.com/neo4j-labs/llm-graph-builder/pull/1662"><strong>Fix PR #1662</strong></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/James-Begin/BlastRadius/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/James-Begin/BlastRadius/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green"></a>
+</p>
+
+https://github.com/user-attachments/assets/432d104d-fc0a-4fa8-9574-03a1fe838bae
+
+## Verify in 60 seconds (for judges)
+
+| Path | Install needed | What to run | Expected result |
+| --- | --- | --- | --- |
+| Browser Cypher & fresh edit (Relate WASM) | None | Open [Studio Cypher tab](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) or click "Check a fresh source edit" in Diff gate | Returns `backend/locustperf.py:41` (`GET /sources_list`) live in WASM; editing a FastAPI or Rust Axum route flips `ACTION_REQUIRED` to `CLEAN` |
+| Standalone native CLI (`judge-demo-v2`) | `uv` + Python 3.12 (350 KB standalone tarball) | `uv run --frozen --python 3.12 python judge-demo/run.py` | Runs `index` and `what-if` on pinned Git patches: `ACTION_REQUIRED` then `CLEAN`, identical baseline SHA-256 |
+| Stock Relate CLI (zero clone) | Relate CLI 1.2.0 (single 30 MB `.rl` download) | `curl -fsSL https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl -o llm-graph-builder.rl && relate --database llm-graph-builder.rl --read-only` (one-liner below) | 1 row: `backend/locustperf.py:41` (`GET /sources_list`) |
+
+The [standalone native judge demo](judge-demo/) runs `blast-radius index` and `what-if`
+on two pinned files, with input patches, exact Relate Cypher, both source locations,
+and the CI transcript alongside it.
+
+## What running it looks like
+
+<p align="center">
+  <img src="docs/screenshots/replay-r1-color.png" width="860" alt="Terminal output of blast-radius replay r1 with colors. The first check returns a red ACTION_REQUIRED badge with an ORPHANED ROUTE finding: the caller frontend/src/services/ConnectAPI.ts:25 still calls POST /backend_connection_configuation, and the handler line shows the route moved to backend/score.py:968. The second check, with the companion caller file, returns a green CLEAN badge. Both report the transaction rolled back and the baseline sha256 unchanged.">
+</p>
+<p align="center"><sub>Output of <code>replay r1</code>, a 2024 commit in Neo4j Labs' <a href="https://github.com/neo4j-labs/llm-graph-builder">llm-graph-builder</a> that fixed a typo in a FastAPI route. With only the Python file, the TypeScript caller is stranded. Add the frontend file from the same commit and the finding clears.</sub></p>
+
+BlastRadius indexes a repository into one [Relate](https://relatedb.ai) graph file. It stores functions, imports, HTTP routes and callers (Python, TypeScript/JS, Rust, and Go), SQL and Protobuf contracts, Compose service env keys, locked packages with OSV advisories, and Git history. To check a patch, BlastRadius copies the `.rl` file, applies the edit inside an uncommitted transaction, queries for broken relationships, and rolls back. Each finding names both ends (the caller's file and line and the handler's file and line) and the edit that fixes it.
+
+## It caught a bug that is still live upstream
+
+R3 replays `f056d99`, a February 2025 security fix in [`neo4j-labs/llm-graph-builder`](https://github.com/neo4j-labs/llm-graph-builder) that changed `/sources_list` from GET to POST. The backend-only replay flags two callers. One of them remained unfixed on upstream `main` as of December 2026: the load test [`backend/locustperf.py:41`](https://github.com/neo4j-labs/llm-graph-builder/blob/a728de68d8c75720081816d47b5900a84d93fdcf/backend/locustperf.py#L41) still sends `GET /sources_list`, which fails when reproduced against the repo's pinned dependencies ([issue #1660](https://github.com/neo4j-labs/llm-graph-builder/issues/1660), [fix PR #1662](https://github.com/neo4j-labs/llm-graph-builder/pull/1662)).
+
+## Results
+
+<p align="center">
+  <img src="docs/screenshots/hard51-results.svg" width="860" alt="Bar chart of SWE-bench Pro HARD-51 pass@1: baseline agent 72.5%, codegraph 74.5%, codebase-memory 75.2%, with BlastRadius 81.0% in green, with a red marker showing +8.5 points over baseline. Three stat tiles: 147 s median run vs 175 s baseline, 27 timeouts vs 39 baseline, 926 tokens of context per query vs 7,235 raw JSON.">
+</p>
+
+On [SWE-bench Pro V2 HARD-51](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) (51 tasks x 4 arms x 3 replicates, 612 trials), the same agent with the same model and the official PatchReplay grader scores 81.0% with BlastRadius (`agent_brief` + `verify_diff` MCP arm) against 72.5% for the baseline agent (+8.5 points over baseline). Median wall time falls from 175 s to 147 s with 27 timeouts vs. 39 for baseline, and median query context shrinks from 7,235 raw JSON tokens to 926. On 24 counterfactual overlays over pinned OSV records, the check flagged 14 of 16 expected cases and 0 of 8 benign controls (0.933 F1, 0% false positives); every run left the baseline store byte-for-byte unchanged. See [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) for methods and raw results.
+
+### Upstream diff-gate evaluations
+
+All checks run `verify_diff(transactional=true)` over stdio against detached worktrees at pinned upstream parents and check that the baseline SHA-256 is unchanged on every run:
+
+| Repository | Boundary | Server or schema slice | Complete commit |
+| --- | --- | --- | --- |
+| [`neo4j-labs/llm-graph-builder`](https://github.com/neo4j-labs/llm-graph-builder/issues/1660) (`f056d99`) | FastAPI to Locust (`ORPHANED_ROUTE`) | `ACTION_REQUIRED`. `backend/locustperf.py:44` at `f056d99` (line 41 on upstream `main`) still calls `GET /sources_list`. | Still unfixed on `main` ([PR #1662](https://github.com/neo4j-labs/llm-graph-builder/pull/1662) open) |
+| [`onyx-dot-app/onyx` #18710](https://github.com/onyx-dot-app/onyx/pull/18710) | 107k-node FastAPI to Next.js + Nginx (`ORPHANED_ROUTE`) | `ACTION_REQUIRED`. 34 stranded callers across `useUserSkills.ts`, `plugins/hooks.ts`, and `web/src/lib/skills/api.ts`. | `CLEAN` |
+| [`chroma-core/chroma` #8032](https://github.com/chroma-core/chroma/pull/8032) | Rust Axum to TypeScript SDK (`ORPHANED_ROUTE`) | `ACTION_REQUIRED`. `sdk.gen.ts:47` (`getCollectionByCrn`) against `rust/frontend/src/server.rs:303`. | `CLEAN` |
+| [`open-telemetry/opentelemetry-demo`](https://github.com/open-telemetry/opentelemetry-demo/commit/b58dc426e7407cda0aa6160a1d24a33f67080a85) | Compose service env (`SERVICE_ENV_MISSING`) and Protobuf (`ORPHANED_CONTRACT`) | `ACTION_REQUIRED`. `CHATBOT_HOST`/`PORT` on `frontend-proxy`, `KAFKA_ADDR` on `otel-collector`, and `GetProductReviewsResponse` in `src/frontend/protos/demo.ts:100`. | Caught both merged Compose regressions |
+
+Across [`VERIFY_DIFF.md`](benchmarks/VERIFY_DIFF.md) (OpenTelemetry Demo, FastAPI Full Stack, LLM Graph Builder) and [`ROUTE_HISTORY.md`](benchmarks/ROUTE_HISTORY.md) (Gradio, Open WebUI), the gate passes 14/14 cases with no false positives. Across five additional repositories in [`CROSS_REPO.md`](benchmarks/CROSS_REPO.md) (Chroma, Marimo, Onyx, AutoGPT, Memos), it catches 5/5 expected cross-boundary regressions.
+
+### Dormant CVEs that become reachable
+
+In [sr258/scorm-h5p-wrapper](https://github.com/sr258/scorm-h5p-wrapper), `package-lock.json` pinned `lodash@4.17.15` as an unused transitive dependency of `async`. Commit `e62fd1c` left `package-lock.json` untouched and added `require('lodash')` with `_.template` behind `GET /` in `src/index.js`. Replaying `e62fd1c` flags static reachability for `CVE-2026-4800` (`package_only -> sink_reachable`, matched sink `template`, exit 2, baseline rolled back unchanged).
+
+## Try it
+
+Download and extract the [standalone judge bundle](https://github.com/James-Begin/BlastRadius/releases/download/judge-demo-v2/blastradius-judge.tar.gz).
+From its extracted directory, run:
+
+```sh
+uv run --frozen --python 3.12 python judge-demo/run.py
+```
+
+The [native demo guide](judge-demo/) includes the patches, invariant, and expected
+output. The historical replay below uses the full repository.
+
+You need [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`) and Python 3.12. Installing needs the network; everything after that runs offline. To query a committed store without cloning the repository, use the stock Relate CLI one-liner below.
+
+```sh
+git clone https://github.com/James-Begin/BlastRadius.git
+cd BlastRadius
+uv sync --frozen --python 3.12
+uv run --offline --no-sync blast-radius replay r1
+```
+
+You get the output in the screenshot above: `ACTION_REQUIRED` for the handler file alone, `CLEAN` once the frontend file is added, and the baseline unchanged after both checks. `replay all` runs R1, R2, R3, and a small FastAPI + TypeScript fixture. The replay assets live in this repository, not in the wheel, so run these from the clone.
+
+### Check your own repository
+
+Index a clean checkout at the revision you want to compare against, write the `.rl` file outside the worktree or into an ignored directory, then edit and check:
+
+```sh
+uv run blast-radius index /path/to/repo --db /path/to/baseline.rl
+# edit files
+uv run blast-radius what-if /path/to/repo --db /path/to/baseline.rl --fail-on findings
+```
+
+With `--fail-on findings`, the exit code is `0` for no new findings, `2` for findings, and `1` for an error. The check rejects dirty, mismatched, and unverified baselines. Two `index` flags use the network: `--scan-osv` queries `api.osv.dev`, and `--embeddings` downloads `BAAI/bge-small-en-v1.5` once.
+
+## In the browser
+
+[BlastRadius Studio](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&mode=diff&case=r1) runs Relate WASM in a Web Worker over JSON exports of the committed stores. Open the [live Cypher tab](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) to run preset or custom Cypher queries and inspect `EXPLAIN` operator plans directly in your browser (including the `ORPHANED_ROUTE` query returning `backend/locustperf.py:41`). In Diff gate, "Check a fresh source edit" accepts literal FastAPI, Flask, Express, Rust Axum, or Go route handlers paired with `fetch` or `api/axios/client` callers and runs the Relate WASM invariant live, while R1 replays the exported native delta ([`r1.delta.json`](web/public/seeds/r1.delta.json)).
+
+| Handler file alone | With the frontend file |
+| --- | --- |
+| <img src="docs/screenshots/studio-whatif.jpg" alt="Studio Diff gate on R1, backend half only: ACTION_REQUIRED, ConnectAPI.ts:25 still calls POST /backend_connection_configuation"> | <img src="docs/screenshots/studio-r1-paired.jpg" alt="Studio Diff gate on R1 with the caller delta applied: CLEAN, route finding cleared"> |
+
+To run Studio locally: `cd web && npm ci && npm run build && npm run preview`.
+
+## Use it with a coding agent
+
+`uv run blast-radius init-agent /path/to/repo --target all` installs a skill for Claude Code, Cursor, and other agents that read `.agents/skills`. The read-only [MCP server](.mcp.json.example) exposes two tools in `--profile coding`: `agent_brief` returns source spans, cross-language callers and callees, and target tests within a token budget, and `verify_diff` runs the transactional check on the working tree with the same findings as the CLI. BlastRadius makes no model calls; the coding agent edits files and Relate runs the checks.
+
+## How it works
+```mermaid
+flowchart LR
+  caller["Caller<br/>ConnectAPI.ts:25"] -->|CALLS_ROUTE| ep(["Endpoint<br/>POST /backend_connection_configuation"])
+  handler["Handler<br/>backend/score.py:971"] -->|EXPOSES_ROUTE| ep
+  reader["Reader<br/>any source file"] -->|READS_ENV| env(["EnvVar"])
+  decl["Declaration<br/>.env, compose.yaml"] -->|DECLARES_ENV| env
+  rw["Query or client<br/>any source file"] -->|READS_CONTRACT<br/>WRITES_CONTRACT| con(["Contract<br/>SQL table, Protobuf message"])
+  ddl["Schema<br/>migration, .proto"] -->|DECLARES_CONTRACT| con
+  imp["Importer<br/>reachable from a route"] -->|IMPORTS_PKG| pkg(["Package<br/>locked version"])
+  vuln["Vulnerability<br/>OSV advisory"] -->|AFFECTS| pkg
+```
+
+BlastRadius hashes the baseline `.rl` file, copies it to a private scratch path, and records the route, contract, env, and advisory invariants. It then opens an uncommitted transaction to apply the edited files' nodes, compares before and after, and rolls back in a `finally` block. [`transactional_diff()`](src/blastradius/transactional_diff.py) implements this flow, and [`ontology.yaml`](ontology.yaml) defines the 10 node labels and 19 relationship types.
+
+### Run the invariant query directly with the stock Relate CLI (zero clone)
+
+Fetch the single committed snapshot (`llm-graph-builder.rl`, 30 MB) and ask stock Relate CLI for every stranded caller with no Git clone and no Python setup:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl -o llm-graph-builder.rl && \
+relate --database llm-graph-builder.rl --read-only --mode table \
+  'MATCH (f:File)-[c:CALLS_ROUTE]->(e:Endpoint) WHERE e.origin IS NULL AND NOT ()-[:EXPOSES_ROUTE]->(e) RETURN f.path AS caller, c.line AS line, e.name AS route ORDER BY caller, line'
+```
+
+Inside a clone without `relate` on your `PATH`, install the signed binary once via `python3 extension/install-relate.py --destination .tools/relate-v1.2.0` and run `.tools/relate-v1.2.0/relate --database demos/llm-graph-builder.rl --read-only`.
+
+```text
++-------------------------+------+---------------------+
+| caller                  | line | route               |
++-------------------------+------+---------------------+
+| "backend/locustperf.py" | 41   | "GET /sources_list" |
++-------------------------+------+---------------------+
+```
+
+One row, and it is the live upstream bug. `e.origin IS NULL` restricts the query to relative application routes and excludes external origins. You can run the exact same query in your browser via the [Studio Cypher tab](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher).
+
+## How it uses Relate
+
+BlastRadius runs Relate in single-file mode: one `.rl` file per repository, opened with `relate-db` 1.1.0 and Relate CLI 1.2.0. The browser build loads JSON exports of those same stores into `@relate/relate-wasm` 1.1.0 in a Web Worker.
+
+Single-file mode lets the store live alongside the code in Git, open `--read-only` for the CLI and MCP server at the same time, and fork a disposable scratch store for `what-if` with a plain file copy and no server process.
+
+The graph models 10 node labels and 19 relationship types ([`ontology.yaml`](ontology.yaml)): files, symbols, imports, HTTP routes and callers, SQL and Protobuf contracts, environment keys, locked packages with OSV advisories, and Git co-change edges.
+
+### Hybrid FULLTEXT + VECTOR search and native extension
+
+`llm-graph-builder.rl` ships with `entity_id_key` (`KEY`), `search_entities` (`FULLTEXT`), and `symbol_vec` (1,084 384-dim `VECTOR` embeddings) online. One Cypher 25 statement fuses both indexes directly in stock Relate CLI:
+
+```sh
+relate --database llm-graph-builder.rl --read-only --mode table "
+MATCH (seed:Symbol) WHERE seed.name = 'get_source_list' AND seed.embedding IS NOT NULL
+WITH seed.embedding AS qvec LIMIT 1
+CALL (qvec) {
+  MATCH (n:Entity) SEARCH n IN (FULLTEXT INDEX search_entities FOR 'sources_list' LIMIT 5) SCORE AS s
+  RETURN n, 'fulltext' AS kind, s
+  UNION ALL
+  MATCH (n:Symbol) SEARCH n IN (VECTOR INDEX symbol_vec FOR qvec LIMIT 5) SCORE AS s
+  RETURN n, 'vector' AS kind, s
+}
+RETURN n.id AS id, collect(kind) AS matched_by, round(max(s) * 1000) / 1000.0 AS top_score
+ORDER BY size(matched_by) DESC, top_score DESC LIMIT 5"
+```
+
+```text
++-------------------------------------------------------------+--------------+-----------+
+| id                                                          | matched_by   | top_score |
++-------------------------------------------------------------+--------------+-----------+
+| "Endpoint:POST /sources_list"                               | ["fulltext"] | 10.269    |
+| "Endpoint:GET /sources_list"                                | ["fulltext"] | 10.269    |
+| "Endpoint:docker-compose.yml:backend:POST /sources_list"    | ["fulltext"] | 9.413     |
+| "Symbol:backend/score.py:get_source_list:337"               | ["vector"]   | 1.0       |
+| "Symbol:backend/src/main.py:get_source_list_from_graph:740" | ["vector"]   | 0.939     |
++-------------------------------------------------------------+--------------+-----------+
+```
+
+BlastRadius also runs as a native Relate extension (see [`docs/EXTENSION.md`](docs/EXTENSION.md) and the CI `native-extension` job):
+
+```sh
+relate extension install blast-radius --from extension/blast-radius
+relate run blast-radius "$PWD/judge-demo/fixture" --database /tmp/demo.rl --no-history
+# blast-radius: 5 entities, 7 relationships; 1 coverage warnings stored in the snapshot
+```
+
+## Where the data lives
+
+| Path | Contents |
+| --- | --- |
+| [`demos/*.rl`](demos/) | Persistent single-file Relate stores for the three pinned repositories and the checkout fixture, inspectable with `relate --database <file> --read-only`. |
+| [`demos/replays/r1/`](demos/replays/r1/) (`r1`, `r2`, `r3`) | Offline `.rl` baselines, compressed parent workspaces, and the selected source files at pinned upstream revisions. |
+| [`web/public/seeds/`](web/public/seeds/) | Compact JSON seeds and the exported R1 delta that Studio hydrates into Relate WASM. |
+| [`demos/licenses/`](demos/licenses/) | License texts for the pinned upstream repositories. |

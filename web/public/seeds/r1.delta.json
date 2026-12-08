@@ -1,0 +1,16 @@
+{
+  "caller_file": "frontend/src/services/ConnectAPI.ts",
+  "caller_line": 25,
+  "caller_symbol": "envConnectionAPI",
+  "case": "r1",
+  "commit": "e5ca90aeb1d453459eddc7f516d92c8ecc6acf24",
+  "commit_url": "https://github.com/neo4j-labs/llm-graph-builder/commit/e5ca90aeb1d453459eddc7f516d92c8ecc6acf24",
+  "handler_file": "backend/score.py",
+  "new_route": "POST /backend_connection_configuration",
+  "next_step": "Update frontend/src/services/ConnectAPI.ts:25 to call POST /backend_connection_configuration.",
+  "old_route": "POST /backend_connection_configuation",
+  "parent_commit": "4f743dd186d8c9d6145727207fcc01966e02ba87",
+  "previous_handler_line": 971,
+  "replacement_handler_line": 968,
+  "repository": "neo4j-labs/llm-graph-builder"
+}

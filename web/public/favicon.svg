@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>BlastRadius: the core escapes</title>
+  <rect width="1024" height="1024" rx="180" fill="#12151b"/>
+
+  <!-- dashed orbit ring, broken at upper-right (66-degree gap centered on the 45-degree escape axis) -->
+  <path d="M 566.1 257.7 A 260 260 0 1 0 766.3 457.9"
+        fill="none" stroke="#38bdf8" stroke-width="52"
+        stroke-linecap="round" stroke-dasharray="130 78"/>
+
+  <!-- broken dash-ends, bent outward and pointing after the escaped core -->
+  <path d="M 766.3 457.9 L 811.8 434.7"
+        fill="none" stroke="#38bdf8" stroke-width="52" stroke-linecap="round"/>
+  <path d="M 566.1 257.7 L 589.3 212.2"
+        fill="none" stroke="#f87171" stroke-width="52" stroke-linecap="round"/>
+
+  <!-- faint dotted trail left behind inside the ring -->
+  <circle cx="541.4" cy="482.6" r="13" fill="#e9edf5" opacity="0.35"/>
+  <circle cx="581.4" cy="442.6" r="17" fill="#e9edf5" opacity="0.5"/>
+  <circle cx="621.4" cy="402.6" r="21" fill="#e9edf5" opacity="0.7"/>
+
+  <!-- the core itself, halfway out through the gap, drawn on top of the orbit path -->
+  <circle cx="718" cy="306" r="126" fill="#e9edf5"/>
+</svg>

@@ -1,0 +1,167 @@
+{
+  "benchmark_a": {
+    "advisory_triage": [
+      {
+        "not_observed": 0,
+        "reachable": 25,
+        "repo": "llm-graph-builder",
+        "total_osv": 155,
+        "unknown": 130
+      },
+      {
+        "not_observed": 4,
+        "reachable": 1,
+        "repo": "opentelemetry-demo",
+        "total_osv": 17,
+        "unknown": 12
+      },
+      {
+        "not_observed": 0,
+        "reachable": 1,
+        "repo": "fastapi-fullstack",
+        "total_osv": 1,
+        "unknown": 0
+      }
+    ],
+    "config_disambiguation": {
+      "AST-Only Graph": {
+        "f1": 0.0,
+        "median_calls": 1.0,
+        "median_ms": 2.5,
+        "median_tokens": 320,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      "BlastRadius Brief": {
+        "f1": 0.944,
+        "median_calls": 1.0,
+        "median_ms": 1.1,
+        "median_tokens": 1063,
+        "precision": 0.917,
+        "recall": 1.0
+      },
+      "BlastRadius Raw JSON": {
+        "f1": 0.944,
+        "median_calls": 1.0,
+        "median_ms": 89.12,
+        "median_tokens": 940,
+        "precision": 0.917,
+        "recall": 1.0
+      },
+      "rg + read": {
+        "f1": 0.379,
+        "median_calls": 10.5,
+        "median_ms": 66.72,
+        "median_tokens": 5427,
+        "precision": 0.244,
+        "recall": 0.897
+      }
+    },
+    "cross_boundary": {
+      "AST-Only Graph": {
+        "f1": 0.0,
+        "median_calls": 1.0,
+        "median_ms": 2.5,
+        "median_tokens": 320,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      "BlastRadius Brief": {
+        "f1": 0.838,
+        "median_calls": 1.0,
+        "median_ms": 1.41,
+        "median_tokens": 787,
+        "precision": 0.833,
+        "recall": 0.854
+      },
+      "BlastRadius Raw JSON": {
+        "f1": 0.838,
+        "median_calls": 1.0,
+        "median_ms": 88.95,
+        "median_tokens": 812,
+        "precision": 0.833,
+        "recall": 0.854
+      },
+      "rg + read": {
+        "f1": 0.417,
+        "median_calls": 7.0,
+        "median_ms": 61.62,
+        "median_tokens": 1811,
+        "precision": 0.359,
+        "recall": 0.637
+      }
+    },
+    "ghost_coupling": {
+      "BlastRadius Brief": {
+        "median_calls": 1.0,
+        "median_tokens": 473,
+        "recall": 1.0
+      },
+      "Static Graph Only": {
+        "median_calls": 1.0,
+        "median_tokens": 350,
+        "recall": 0.0
+      },
+      "rg + read": {
+        "median_calls": 3.0,
+        "median_tokens": 451,
+        "recall": 0.024
+      }
+    },
+    "pinpoint": {
+      "BlastRadius search": {
+        "f1": 0.833,
+        "median_calls": 1.0,
+        "median_ms": 94.59,
+        "median_tokens": 197
+      },
+      "rg + read": {
+        "f1": 0.833,
+        "median_calls": 4.0,
+        "median_ms": 19.39,
+        "median_tokens": 1496
+      }
+    }
+  },
+  "benchmark_b": {
+    "arms": {
+      "+ Cross-Stack Graph": {
+        "hit_at_5": 0.067,
+        "mrr": 0.033,
+        "recall_at_10": 0.03
+      },
+      "AST-Only Graph": {
+        "hit_at_5": 0.067,
+        "mrr": 0.033,
+        "recall_at_10": 0.037
+      },
+      "Full BlastRadius (+Co-Change)": {
+        "hit_at_5": 0.3,
+        "mrr": 0.244,
+        "recall_at_10": 0.22
+      },
+      "rg lexical": {
+        "hit_at_5": 0.067,
+        "mrr": 0.039,
+        "recall_at_10": 0.08
+      }
+    },
+    "commits_evaluated": 30
+  },
+  "benchmark_c": {
+    "cold_index_ms": 1388.1,
+    "fresh_files": 239,
+    "max_raw_json_tokens": 23819,
+    "mcp_schema_tokens_per_turn": 1066,
+    "mcp_tools_count": 5,
+    "median_compression_vs_raw_pct": 87.0,
+    "median_markdown_brief_tokens": 939,
+    "median_raw_json_tokens": 7235,
+    "median_toon_brief_tokens": 926,
+    "relate_query_p50_ms": 3.17,
+    "relate_query_p95_ms": 6.25,
+    "sync_clean_tree_ms": 67.98,
+    "sync_single_file_edit_ms": 1395.96,
+    "tokenizer": "bpe_estimate"
+  }
+}
