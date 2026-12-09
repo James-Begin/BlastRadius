@@ -1,7 +1,7 @@
 BlastRadius checks a code patch against a local Relate graph to catch broken API calls, contract mismatches, Compose env regressions, and newly reachable CVEs before you merge.
 
 - [Short demo video (60 s)](https://www.youtube.com/watch?v=_Bm_x43n6rA)
-- [Live Relate WASM Cypher in browser](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) runs the `ORPHANED_ROUTE` query directly in Relate WASM (`backend/locustperf.py:41`), shows the `EXPLAIN` plan, and lets you test fresh FastAPI, Flask, Express, Rust Axum, or Go route edits with no install.
+- [Live Relate WASM Cypher in browser](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) runs the `ORPHANED_ROUTE` query directly in Relate WASM 1.6.0 (`backend/locustperf.py:41`), shows live `PROFILE` rows and db hits, runs explicit `begin()`/`rollback()` what-if transactions in Diff gate, and tests fresh FastAPI, Flask, Express, Rust Axum, or Go route edits with no install.
 - [Native demo (`judge-demo-v2`, 350 KB)](https://github.com/James-Begin/BlastRadius/releases/tag/judge-demo-v2) runs `blast-radius index` and `what-if` on pinned source edits without cloning the full repo. One command returns `ACTION_REQUIRED` for the route rename and `CLEAN` after updating the caller.
 - [Upstream bug report](https://github.com/neo4j-labs/llm-graph-builder/issues/1660) and [fix PR #1662](https://github.com/neo4j-labs/llm-graph-builder/pull/1662) track an unfixed Locust caller in `llm-graph-builder` still sending `GET /sources_list` after the handler switched to `POST`.
 
@@ -39,12 +39,14 @@ MATCH (ep:Endpoint)<-[:EXPOSES_ROUTE]-(f:File)-[:IMPORTS_PKG]->(p:Package)<-[:AF
 RETURN ep.name AS route, f.path AS file, p.name AS package, v.name AS advisory
 ```
 
-Run the stranded-caller check directly against the committed `llm-graph-builder.rl` snapshot (30 MB) with stock Relate CLI and no repository clone:
+Run the stranded-caller check directly against the committed `llm-graph-builder.rl` snapshot with stock Relate CLI 1.6.0 and no repository clone (no file left on disk):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl -o llm-graph-builder.rl && \
-relate --database llm-graph-builder.rl --read-only --mode table \
-  'MATCH (f:File)-[c:CALLS_ROUTE]->(e:Endpoint) WHERE e.origin IS NULL AND NOT ()-[:EXPOSES_ROUTE]->(e) RETURN f.path AS caller, c.line AS line, e.name AS route ORDER BY caller, line'
+relate --load https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl --mode table -c "
+MATCH (f:File)-[c:CALLS_ROUTE]->(e:Endpoint)
+WHERE e.origin IS NULL AND NOT ()-[:EXPOSES_ROUTE]->(e)
+RETURN f.path AS caller, c.line AS line, e.name AS route
+ORDER BY caller, line"
 ```
 
 ## Results
@@ -94,7 +96,7 @@ In [sr258/scorm-h5p-wrapper](https://github.com/sr258/scorm-h5p-wrapper), `packa
 3. Each finding carries `L<n>:` line numbers on both the caller and the handler side.
 4. `rollback` runs in a `finally` block, followed by a node-count and SHA-256 check against the baseline.
 
-BlastRadius Studio loads a JSON export of the same graph into Relate WASM in a Web Worker, exposing a live `Cypher` query console with one-click invariant presets, an `EXPLAIN` operator plan tab, R1 delta replay, and a live fresh-edit route checker for FastAPI, Flask, Express, Rust Axum, and Go snippets.
+BlastRadius Studio loads a JSON export of the same graph into `@relate/relate-wasm` 1.6.0 in a Web Worker, exposing an engine-enforced read-only `Cypher` query console (`{ readOnly: true }`) with one-click invariant presets, a live `PROFILE` operator plan tab (observed rows and db hits), explicit `begin()`/`rollback()` transactions for R1 and counterfactual Diff gate checks, and a fresh-edit route checker for FastAPI, Flask, Express, Rust Axum, and Go snippets. CI verifies row-for-row parity across Python `relate-db` 1.6.0, stock Relate CLI 1.6.0, and `@relate/relate-wasm` 1.6.0 (`tests/test_readme_and_parity.py`, `web/tests/engine.test.mjs`).
 
 ### With a coding agent
 
@@ -108,7 +110,7 @@ BlastRadius uses Relate in single-file mode: one `.rl` file per repository, open
 - Cypher 25 quantified path patterns for multi-hop route, contract, env, and advisory invariants
 - `KEY` constraints on one shared `:Entity` label
 - `FULLTEXT` plus 384-dimension `VECTOR` indexes fused in one hybrid search statement
-- `@relate/relate-wasm` 1.6.0 in a Web Worker for BlastRadius Studio
+- `@relate/relate-wasm` 1.6.0 in a Web Worker (explicit `begin()`/`rollback()` transactions, `{ readOnly: true }` console enforcement, live `PROFILE` db hits)
 - Native extension (`relate run blast-radius`) and `TOON` output for agents
 
 Both `search_entities` (`FULLTEXT`) and `symbol_vec` (1,084 384-dim `VECTOR` embeddings) are online in `llm-graph-builder.rl` and fuse in one Cypher 25 query via stock Relate CLI:

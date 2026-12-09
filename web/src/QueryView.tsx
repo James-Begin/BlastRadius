@@ -109,6 +109,17 @@ function NoticeList({ notices, title }: { notices: unknown; title: string }) {
 function OperatorBranch({ node }: { node: PreviewOperator }) {
   const children = node.children;
   const identifiers = Array.isArray(node.identifiers) ? node.identifiers : [];
+  const actual = record(node.actual) ? node.actual : null;
+  const actualRows =
+    actual && typeof actual.rows === "number" && Number.isFinite(actual.rows)
+      ? actual.rows
+      : null;
+  const actualDbHits =
+    actual &&
+    typeof actual.db_hits === "number" &&
+    Number.isFinite(actual.db_hits)
+      ? actual.db_hits
+      : null;
   return (
     <li className="operator-branch">
       <details open>
@@ -116,7 +127,18 @@ function OperatorBranch({ node }: { node: PreviewOperator }) {
           <code>
             {typeof node.operator === "string" ? node.operator : "Operator"}
           </code>
-          {typeof node.estimated_rows === "number" &&
+          {actualRows !== null && (
+            <span className="operator-estimate" title="Observed output rows">
+              {actualRows.toLocaleString()} rows
+            </span>
+          )}
+          {actualDbHits !== null && (
+            <span className="operator-estimate" title="Observed Relate db hits">
+              {actualDbHits.toLocaleString()} db hits
+            </span>
+          )}
+          {actualRows === null &&
+            typeof node.estimated_rows === "number" &&
             Number.isFinite(node.estimated_rows) && (
               <span className="operator-estimate" title="Estimated output rows">
                 est. {node.estimated_rows.toLocaleString()}

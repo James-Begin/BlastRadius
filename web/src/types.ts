@@ -98,6 +98,12 @@ export type WorkerReply =
     };
 
 export interface DatabaseLike {
-  execute(query: string, params?: string | null): string;
+  execute(
+    query: string,
+    params?: string | null,
+    options?: { readOnly?: boolean } | null,
+  ): string;
+  begin?(): void;
+  rollback?(): void;
   free?(): void;
 }

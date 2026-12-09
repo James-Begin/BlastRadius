@@ -1250,7 +1250,10 @@ export default function App() {
           {result?.verdict}
         </span>
         <small>
-          Sandbox disposed · main store unchanged:{" "}
+          {whatIf.transaction_rolled_back
+            ? "Transaction rolled back"
+            : "Read-only check"}{" "}
+          · main store unchanged:{" "}
           <code>{String(whatIf.main_store_unchanged)}</code>
         </small>
       </div>
@@ -2090,7 +2093,7 @@ export default function App() {
                 onClick={() => setActiveTab(tab)}
               >
                 {tab === "plan"
-                  ? "EXPLAIN"
+                  ? "PROFILE"
                   : tab === "cypher"
                     ? "Cypher"
                     : tab === "brief"
@@ -2661,7 +2664,8 @@ export default function App() {
               <div className="query-plan">
                 <h3>Engine operator plan</h3>
                 <p className="coverage-note">
-                  EXPLAIN is executed against the same in-browser database.
+                  PROFILE executes against the same in-browser Relate 1.6.0
+                  database, reporting live operator rows and db hits.
                 </p>
                 <ExplainPlan
                   plan={terminal}

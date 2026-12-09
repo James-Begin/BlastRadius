@@ -28,9 +28,9 @@ https://github.com/user-attachments/assets/432d104d-fc0a-4fa8-9574-03a1fe838bae
 
 | Path | Install needed | What to run | Expected result |
 | --- | --- | --- | --- |
-| Browser Cypher & fresh edit (Relate WASM) | None | Open [Studio Cypher tab](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) or click "Check a fresh source edit" in Diff gate | Returns `backend/locustperf.py:41` (`GET /sources_list`) live in WASM; editing a FastAPI or Rust Axum route flips `ACTION_REQUIRED` to `CLEAN` |
+| Browser Cypher & rollback what-if (Relate WASM 1.6.0) | None | Open [Studio Cypher tab](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) or click "Check a fresh source edit" in Diff gate | Returns `backend/locustperf.py:41` (`GET /sources_list`) with live `PROFILE` db hits; Diff gate runs explicit WASM `begin()`/`rollback()` transactions |
 | Standalone native CLI (`judge-demo-v2`) | `uv` + Python 3.12 (350 KB standalone tarball) | `uv run --frozen --python 3.12 python judge-demo/run.py` | Runs `index` and `what-if` on pinned Git patches: `ACTION_REQUIRED` then `CLEAN`, identical baseline SHA-256 |
-| Stock Relate CLI (zero clone) | Relate CLI 1.6.0 (single 30 MB `.rl` download) | `curl -fsSL https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl -o llm-graph-builder.rl && relate --database llm-graph-builder.rl --read-only` (one-liner below) | 1 row: `backend/locustperf.py:41` (`GET /sources_list`) |
+| Stock Relate CLI (zero clone) | Relate CLI 1.6.0 | `relate --load https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl --mode table -c "..."` (one-liner below) | 1 row: `backend/locustperf.py:41` (`GET /sources_list`) |
 
 The [standalone native judge demo](judge-demo/) runs `blast-radius index` and `what-if`
 on two pinned files, with input patches, exact Relate Cypher, both source locations,
@@ -111,7 +111,7 @@ With `--fail-on findings`, the exit code is `0` for no new findings, `2` for fin
 
 ## In the browser
 
-[BlastRadius Studio](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&mode=diff&case=r1) runs Relate WASM in a Web Worker over JSON exports of the committed stores. Open the [live Cypher tab](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) to run preset or custom Cypher queries and inspect `EXPLAIN` operator plans directly in your browser (including the `ORPHANED_ROUTE` query returning `backend/locustperf.py:41`). In Diff gate, "Check a fresh source edit" accepts literal FastAPI, Flask, Express, Rust Axum, or Go route handlers paired with `fetch` or `api/axios/client` callers and runs the Relate WASM invariant live, while R1 replays the exported native delta ([`r1.delta.json`](web/public/seeds/r1.delta.json)).
+[BlastRadius Studio](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&mode=diff&case=r1) runs `@relate/relate-wasm` 1.6.0 in a Web Worker over JSON exports of the committed stores. Open the [live Cypher tab](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) to run preset or custom read-only Cypher queries (`{ readOnly: true }`, engine-enforced) and inspect live `PROFILE` operator plans with observed rows and db hits (including the `ORPHANED_ROUTE` query returning `backend/locustperf.py:41`). In Diff gate, R1 replays the exported native delta ([`r1.delta.json`](web/public/seeds/r1.delta.json)) inside an explicit Relate WASM `begin()`/`rollback()` transaction directly on the loaded store, and "Check a fresh source edit" runs live FastAPI, Flask, Express, Rust Axum, or Go route snippets.
 
 | Handler file alone | With the frontend file |
 | --- | --- |
@@ -122,6 +122,12 @@ To run Studio locally: `cd web && npm ci && npm run build && npm run preview`.
 ## Use it with a coding agent
 
 `uv run blast-radius init-agent /path/to/repo --target all` installs a skill for Claude Code, Cursor, and other agents that read `.agents/skills`. The read-only [MCP server](.mcp.json.example) exposes two tools in `--profile coding`: `agent_brief` returns source spans, cross-language callers and callees, and target tests within a token budget, and `verify_diff` runs the transactional check on the working tree with the same findings as the CLI. BlastRadius makes no model calls; the coding agent edits files and Relate runs the checks.
+
+To attach the committed `llm-graph-builder` snapshot directly to Claude Code over read-only MCP with zero clone:
+
+```sh
+claude mcp add blastradius -- relate serve --database :memory: --load https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl --read-only --mcp stdio
+```
 
 ## How it works
 ```mermaid
@@ -140,15 +146,17 @@ BlastRadius hashes the baseline `.rl` file, copies it to a private scratch path,
 
 ### Run the invariant query directly with the stock Relate CLI (zero clone)
 
-Fetch the single committed snapshot (`llm-graph-builder.rl`, 30 MB) and ask stock Relate CLI for every stranded caller with no Git clone and no Python setup:
+Stream the committed snapshot directly into stock Relate CLI 1.6.0 over HTTPS with no Git clone, no local file left behind, and no Python setup:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl -o llm-graph-builder.rl && \
-relate --database llm-graph-builder.rl --read-only --mode table \
-  'MATCH (f:File)-[c:CALLS_ROUTE]->(e:Endpoint) WHERE e.origin IS NULL AND NOT ()-[:EXPOSES_ROUTE]->(e) RETURN f.path AS caller, c.line AS line, e.name AS route ORDER BY caller, line'
+relate --load https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl --mode table -c "
+MATCH (f:File)-[c:CALLS_ROUTE]->(e:Endpoint)
+WHERE e.origin IS NULL AND NOT ()-[:EXPOSES_ROUTE]->(e)
+RETURN f.path AS caller, c.line AS line, e.name AS route
+ORDER BY caller, line"
 ```
 
-Inside a clone without `relate` on your `PATH`, install the signed binary once via `python3 extension/install-relate.py --destination .tools/relate-v1.6.0` and run `.tools/relate-v1.6.0/relate --database demos/llm-graph-builder.rl --read-only`.
+Inside a clone without `relate` on your `PATH`, install the signed binary once via `python3 extension/install-relate.py --destination .tools/relate-v1.6.0` and run `.tools/relate-v1.6.0/relate --database demos/llm-graph-builder.rl --read-only`. Every Cypher block on this page is checked in CI against the committed `.rl` store for row-for-row parity across Python `relate-db`, stock Relate CLI, and `@relate/relate-wasm` (`tests/test_readme_and_parity.py`, `web/tests/engine.test.mjs`).
 
 ```text
 +-------------------------+------+---------------------+
@@ -173,7 +181,7 @@ The graph models 10 node labels and 19 relationship types ([`ontology.yaml`](ont
 `llm-graph-builder.rl` ships with `entity_id_key` (`KEY`), `search_entities` (`FULLTEXT`), and `symbol_vec` (1,084 384-dim `VECTOR` embeddings) online. One Cypher 25 statement fuses both indexes directly in stock Relate CLI:
 
 ```sh
-relate --database llm-graph-builder.rl --read-only --mode table "
+relate --load https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl --mode table -c "
 MATCH (seed:Symbol) WHERE seed.name = 'get_source_list' AND seed.embedding IS NOT NULL
 WITH seed.embedding AS qvec LIMIT 1
 CALL (qvec) {

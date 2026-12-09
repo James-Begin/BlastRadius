@@ -96,7 +96,7 @@ jobs:
           RELATE_BINARY: ${{ github.workspace }}/.tools/relate
           RELATE_FIRST_PARTY_CONFIG: ${{ github.workspace }}/.tools/config
           DO_NOT_TRACK: "1"
-        run: uv run pytest tests/test_extension.py tests/test_mcp.py -q
+        run: uv run pytest tests/test_extension.py tests/test_mcp.py tests/test_readme_and_parity.py -q
 
   studio:
     runs-on: ubuntu-latest

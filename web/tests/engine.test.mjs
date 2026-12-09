@@ -37,9 +37,9 @@ globalThis.fetch=(input,options)=>String(input).startsWith('file:')
 globalThis.self={performance:globalThis.performance,onmessage:null,postMessage(value){parentPort.postMessage(value)},close(){parentPort.close()}};
 const {RelateDb}=await import(${JSON.stringify(packageUrl)});
 const execute=RelateDb.prototype.execute;
-RelateDb.prototype.execute=function(query,params){
+RelateDb.prototype.execute=function(query,params,...rest){
   if(query==='RETURN 555 AS forceTrap') throw new WebAssembly.RuntimeError('unreachable');
-  return execute.call(this,query,params);
+  return execute.call(this,query,params,...rest);
 };
 await import(${JSON.stringify(workerUrl)});
 parentPort.on('message',(data)=>self.onmessage({data}));
@@ -422,12 +422,16 @@ test('counterfactual WASM what_if simulations detect 0-lockfile CVEs and orphane
     assert.equal(cveSim.verdict, 'ACTION_REQUIRED');
     assert.equal(cveSim.what_if.kind, 'NEW_ZERO_LOCKFILE_CVE');
     assert.equal(cveSim.what_if.main_store_unchanged, true);
+    assert.equal(cveSim.what_if.transaction_rolled_back, true);
     assert.ok(cveSim.plan?.root);
+    assert.equal(cveSim.plan.profiled, true);
     const routeSim = await call(engine, 'what_if', { simulation: 'orphaned_route' });
     assert.equal(routeSim.verdict, 'ACTION_REQUIRED');
     assert.equal(routeSim.what_if.kind, 'ORPHANED_ROUTE');
     assert.deepEqual(routeSim.what_if.orphaned_callers, ['File:web.ts']);
     assert.equal(routeSim.what_if.main_store_unchanged, true);
+    assert.equal(routeSim.what_if.transaction_rolled_back, true);
+    assert.equal(routeSim.plan?.profiled, true);
     const afterCves = await call(engine, 'cves');
     assert.deepEqual(afterCves.counts, beforeCves.counts);
   } finally {
@@ -447,10 +451,14 @@ test('real R1 delta and live L1 invariant execute in Relate WASM without mutatin
     assert.equal(r1Broken.what_if.old_route, 'POST /backend_connection_configuation');
     assert.equal(r1Broken.what_if.new_route, 'POST /backend_connection_configuration');
     assert.equal(r1Broken.what_if.main_store_unchanged, true);
+    assert.equal(r1Broken.what_if.transaction_rolled_back, true);
+    assert.equal(r1Broken.plan?.profiled, true);
 
     const r1Fixed = await call(engine, 'what_if', { simulation: 'r1_paired' });
     assert.equal(r1Fixed.verdict, 'CLEAN');
     assert.equal(r1Fixed.what_if.main_store_unchanged, true);
+    assert.equal(r1Fixed.what_if.transaction_rolled_back, true);
+    assert.equal(r1Fixed.plan?.profiled, true);
 
     const l1 = await call(engine, 'what_if', { simulation: 'l1' });
     assert.equal(l1.verdict, 'ACTION_REQUIRED');
@@ -458,6 +466,8 @@ test('real R1 delta and live L1 invariant execute in Relate WASM without mutatin
     assert.equal(l1.what_if.caller_line, 41);
     assert.equal(l1.what_if.old_route, 'GET /sources_list');
     assert.equal(l1.what_if.main_store_unchanged, true);
+    assert.equal(l1.what_if.transaction_rolled_back, false);
+    assert.equal(l1.plan?.profiled, true);
   } finally {
     engine.dispose();
   }
@@ -491,6 +501,70 @@ test('fresh fixture source edits produce real WASM verdicts, including unsupport
     const unsupported = await request(handler, caller.replace('"/document-status"', 'dynamicPath'));
     assert.equal(unsupported.verdict, 'UNSUPPORTED');
     assert.equal(unsupported.trace.length, 0);
+  } finally {
+    engine.dispose();
+  }
+});
+
+test('Relate 1.6.0 engine enforces readOnly in Cypher console, returns PROFILE metrics, and matches Python invariants across all 3 committed repos', async () => {
+  const engine = makeEngine();
+  try {
+    const seed = fixture();
+    await call(engine, 'load', { seed });
+    const beforeCount = (await call(engine, 'query', { query: 'MATCH (n:Entity) RETURN count(n) AS c' })).envelope.rows[0].c;
+
+    for (const mutation of [
+      "CREATE (:Entity:File {id: 'File:injected.py', path: 'injected.py'})",
+      "MATCH (n:File {path: 'core.py'}) SET n.path = 'mutated.py' RETURN n",
+      "MATCH (n:File {path: 'unused.py'}) DETACH DELETE n",
+    ]) {
+      const refused = await call(engine, 'query', { query: mutation });
+      assert.ok(refused.envelope.error, `expected readOnly refusal for: ${mutation}`);
+      assert.match(refused.envelope.error, /read access mode|not allowed/i);
+    }
+
+    const afterCount = await call(engine, 'query', { query: 'MATCH (n:Entity) RETURN count(n) AS c' });
+    assert.equal(afterCount.envelope.error, null);
+    assert.equal(afterCount.envelope.rows[0].c, beforeCount);
+    assert.equal(afterCount.plan?.profiled, true);
+    assert.equal(typeof afterCount.plan?.root?.actual?.rows, 'number');
+    assert.equal(typeof afterCount.plan?.root?.actual?.db_hits, 'number');
+
+    // Cross-runtime parity: Python relate-db 1.6.0 on demos/*.rl vs WASM 1.6.0 on public/seeds/*.seed.json
+    const python = process.env.PYTHON_EXECUTABLE ?? join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+    const orphanQuery =
+      'MATCH (f:File)-[c:CALLS_ROUTE]->(e:Endpoint) ' +
+      'WHERE e.origin IS NULL AND NOT ()-[:EXPOSES_ROUTE]->(e) ' +
+      'RETURN f.path AS caller, c.line AS line, e.name AS route ORDER BY caller, line';
+    const pyProgram = `
+import json, sys, relate
+q = sys.argv[1]
+out = {}
+for name in ['llm-graph-builder', 'fastapi-fullstack', 'opentelemetry-demo']:
+    conn = relate.connect(f'demos/{name}.rl', read_only=True)
+    try:
+        cur = conn.execute(q)
+        cols = [d[0] for d in cur.description]
+        out[name] = [
+            dict(row) if isinstance(row, dict) else dict(zip(cols, row))
+            for row in cur.fetchall()
+        ]
+    finally:
+        conn.close()
+print(json.dumps(out))
+`;
+    const pyRes = spawnSync(python, ['-c', pyProgram, orphanQuery], { cwd: root, encoding: 'utf8', timeout: 60000 });
+    assert.equal(pyRes.status, 0, pyRes.stderr || String(pyRes.error));
+    const expectedByRepo = JSON.parse(pyRes.stdout);
+
+    for (const repo of ['llm-graph-builder', 'fastapi-fullstack', 'opentelemetry-demo']) {
+      const repoSeed = JSON.parse(readFileSync(new URL(`../public/seeds/${repo}.seed.json`, import.meta.url), 'utf8'));
+      await call(engine, 'load', { seed: repoSeed });
+      const wasmRes = await call(engine, 'query', { query: orphanQuery });
+      assert.equal(wasmRes.envelope.error, null, repo);
+      assert.equal(wasmRes.plan?.profiled, true, repo);
+      assert.deepEqual(wasmRes.envelope.rows, expectedByRepo[repo], `ORPHANED_ROUTE parity failed for ${repo}`);
+    }
   } finally {
     engine.dispose();
   }

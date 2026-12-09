@@ -344,10 +344,13 @@ export class Engine {
     params: Properties = {},
     strict = true,
     record = true,
+    readOnly = false,
   ): QueryTrace {
     let raw: string;
     try {
-      raw = database.execute(query, JSON.stringify(params));
+      raw = readOnly
+        ? database.execute(query, JSON.stringify(params), { readOnly: true })
+        : database.execute(query, JSON.stringify(params));
     } catch (error) {
       if (isWasmTrap(error)) {
         this.poisoned = true;
@@ -373,9 +376,68 @@ export class Engine {
     query: string,
     params: Properties = {},
     strict = true,
+    readOnly = false,
   ): QueryTrace {
     if (!this.db) throw new Error("Load a repository snapshot first");
-    return this.execute(this.db, query, params, strict);
+    return this.execute(this.db, query, params, strict, true, readOnly);
+  }
+
+  private profileOrExplain(
+    database: DatabaseLike,
+    query: string,
+    params: Properties = {},
+    readOnly = true,
+  ): { plan: Record<string, any> | null; error: string | null } {
+    const profiled = this.execute(
+      database,
+      `PROFILE ${query}`,
+      params,
+      false,
+      false,
+      readOnly,
+    );
+    if (profiled.envelope.plan && !profiled.envelope.error) {
+      return { plan: profiled.envelope.plan, error: null };
+    }
+    const explained = this.execute(
+      database,
+      `EXPLAIN ${query}`,
+      params,
+      false,
+      false,
+      readOnly,
+    );
+    return {
+      plan: explained.envelope.plan ?? null,
+      error: explained.envelope.error,
+    };
+  }
+
+  private storeCounts(database: DatabaseLike): {
+    nodes: number;
+    edges: number;
+  } {
+    const nodes = Number(
+      this.execute(
+        database,
+        "MATCH (n:Entity) RETURN count(n) AS c",
+        {},
+        true,
+        false,
+        true,
+      ).envelope.rows[0]?.c ?? 0,
+    );
+    const edges = Number(
+      this.execute(
+        database,
+        "MATCH (:Entity)-[r]->(:Entity) RETURN count(r) AS c",
+        {},
+        true,
+        false,
+        true,
+      ).envelope.rows[0]?.c ?? 0,
+    );
+    return { nodes, edges };
   }
 
   private finish(
@@ -385,15 +447,21 @@ export class Engine {
     explicitGraph?: Subgraph,
   ): EngineResult {
     let plan = primary.envelope.plan ?? null;
-    let planError: string | null = null;
-    if (!plan && !/^\s*(EXPLAIN|PROFILE)\b/i.test(primary.query)) {
-      const explained = this.run(
-        `EXPLAIN ${primary.query}`,
+    let planError: string | null = primary.envelope.error ?? null;
+    if (
+      !plan &&
+      !primary.envelope.error &&
+      !/^\s*(EXPLAIN|PROFILE)\b/i.test(primary.query) &&
+      this.db
+    ) {
+      const analyzed = this.profileOrExplain(
+        this.db,
+        primary.query,
         primary.params,
-        false,
+        true,
       );
-      plan = explained.envelope.plan ?? null;
-      planError = explained.envelope.error;
+      plan = analyzed.plan;
+      planError = analyzed.error;
     }
     const subgraph = explicitGraph ?? this.subgraph(ids);
     return {
@@ -1381,7 +1449,7 @@ export class Engine {
     if (!plain(request.params ?? {}))
       throw new Error("Cypher parameters must be an object");
     validateJSON(request.params ?? {});
-    const primary = this.run(request.query, request.params ?? {}, false);
+    const primary = this.run(request.query, request.params ?? {}, false, true);
     const foundNodes = new Map<string, GraphNode>();
     const nativeIds = new Map<string, string>();
     const relationships: Record<string, any>[] = [];
@@ -1506,15 +1574,16 @@ export class Engine {
           "CREATE (h)-[:EXPOSES_ROUTE {line: $handlerLine}]->(handler), (c)-[:CALLS_ROUTE {line: $callerLine}]->(caller)",
         parsed,
       );
-      const checked = this.execute(
-        sandbox,
+      const invQuery =
         "MATCH (f:File)-[c:CALLS_ROUTE]->(e:Endpoint) " +
-          "WHERE NOT EXISTS { MATCH (:Entity)-[:EXPOSES_ROUTE]->(e) } " +
-          "RETURN f.path AS caller, c.line AS line, e.name AS route",
-      );
+        "WHERE NOT EXISTS { MATCH (:Entity)-[:EXPOSES_ROUTE]->(e) } " +
+        "RETURN f.path AS caller, c.line AS line, e.name AS route";
+      const checked = this.execute(sandbox, invQuery, {}, true, true, true);
+      const analyzed = this.profileOrExplain(sandbox, invQuery, {}, true);
       return {
         ...empty,
         ...checked,
+        plan: analyzed.plan,
         verdict: checked.envelope.rows.length > 0 ? "ACTION_REQUIRED" : "CLEAN",
         handler_route: parsed.handler,
         caller_route: parsed.caller,
@@ -1531,6 +1600,7 @@ export class Engine {
   private whatIf(request: WorkerRequest): EngineResult {
     if (!this.db || !this.currentSeed)
       throw new Error("Load a repository snapshot first");
+    const db = this.db;
     const rawSim = String(request.simulation || "zero_lockfile_cve");
     const simulation = [
       "r1",
@@ -1542,81 +1612,105 @@ export class Engine {
       ? rawSim
       : "zero_lockfile_cve";
     const seed = this.currentSeed;
-    const preMainCount = Number(
-      this.execute(
-        this.db,
-        "MATCH (n:Entity) RETURN count(n) AS c",
-        {},
-        true,
-        false,
-      ).envelope.rows[0]?.c ?? 0,
-    );
-    const sandbox = this.createDatabase();
-    try {
-      const write = (q: string, p: Properties = {}) =>
-        this.execute(sandbox, q, p, true, false);
-      write(
-        "CREATE CONSTRAINT entity_id_key FOR (n:Entity) REQUIRE n.id IS KEY",
+    const preCounts = this.storeCounts(db);
+
+    if (simulation === "l1") {
+      const invCypher =
+        "MATCH (f:File)-[c:CALLS_ROUTE]->(e:Endpoint) " +
+        "WHERE e.origin IS NULL AND NOT EXISTS { MATCH (:Entity)-[:EXPOSES_ROUTE]->(e) } " +
+        "RETURN f.path AS caller, c.line AS line, e.name AS route, f.id AS fileId, e.id AS epId " +
+        "ORDER BY caller, line";
+      const primary = this.execute(db, invCypher, {}, true, true, true);
+      const analyzed = this.profileOrExplain(db, invCypher, {}, true);
+      const postCounts = this.storeCounts(db);
+      const first = primary.envelope.rows[0];
+      const hitIds = primary.envelope.rows
+        .flatMap((r) => [String(r.fileId), String(r.epId)])
+        .filter(Boolean);
+      return {
+        verdict: primary.envelope.rows.length ? "ACTION_REQUIRED" : "CLEAN",
+        what_if: {
+          kind: "LIVE_UPSTREAM_ORPHAN",
+          title: first
+            ? `Live upstream finding (L1): ${first.caller}:${first.line} -> ${first.route}`
+            : "No stranded internal callers in this snapshot",
+          caller_file: first?.caller ?? null,
+          caller_line: first?.line ?? null,
+          old_route: first?.route ?? null,
+          endpoint: first?.epId ?? null,
+          changed_file: first?.caller ?? null,
+          orphaned_callers: primary.envelope.rows.map(
+            (r) => `${r.caller}:${r.line} (${r.route})`,
+          ),
+          sandbox_disposed: true,
+          transaction_rolled_back: false,
+          main_store_unchanged:
+            preCounts.nodes === postCounts.nodes &&
+            preCounts.edges === postCounts.edges,
+        },
+        query: primary.query,
+        params: primary.params,
+        envelope: primary.envelope,
+        plan: analyzed.plan,
+        engine_elapsed_ms: Number(this.elapsed.toFixed(4)),
+        wall_elapsed_ms: Number((performance.now() - this.started).toFixed(3)),
+        subgraph: this.subgraph(hitIds),
+        trace: this.trace.slice(),
+      };
+    }
+
+    if (typeof db.begin !== "function" || typeof db.rollback !== "function") {
+      throw new Error(
+        "Relate WASM 1.6.0 explicit transactions (begin/rollback) are required for what-if checks",
       );
-      const labels = new Map<string, GraphNode[]>();
-      for (const node of seed.nodes) {
-        const props = { ...node.properties };
-        delete props.embedding;
-        const group = labels.get(node.label) ?? [];
-        group.push({ id: node.id, label: node.label, properties: props });
-        labels.set(node.label, group);
-      }
-      for (const [label, nodes] of [...labels].sort((a, b) =>
-        compare(a[0], b[0]),
-      )) {
-        for (let start = 0; start < nodes.length; start += 200) {
-          write(
-            `UNWIND $rows AS row CREATE (n:Entity:${label}) SET n = row.properties SET n.id = row.id`,
-            { rows: nodes.slice(start, start + 200) },
-          );
+    }
+
+    // Read baseline CVEs before opening the explicit transaction
+    const baseCves =
+      simulation === "zero_lockfile_cve" ? this.cves() : undefined;
+
+    let txOpen = false;
+    const runInRollbackTx = <T>(body: () => T): T => {
+      db.begin!();
+      txOpen = true;
+      try {
+        return body();
+      } finally {
+        if (txOpen && !this.poisoned) {
+          db.rollback!();
+          txOpen = false;
         }
       }
-      const relations = new Map<string, GraphEdge[]>();
-      for (const edge of seed.edges) {
-        const group = relations.get(edge.type) ?? [];
-        group.push(edge);
-        relations.set(edge.type, group);
-      }
-      for (const [type, edges] of [...relations].sort((a, b) =>
-        compare(a[0], b[0]),
-      )) {
-        for (let start = 0; start < edges.length; start += 200) {
-          write(
-            "UNWIND $rows AS row MATCH (s:Entity {id:row.source}), (t:Entity {id:row.target}) " +
-              `CREATE (s)-[r:${type}]->(t) SET r = row.properties`,
-            { rows: edges.slice(start, start + 200) },
-          );
-        }
-      }
+    };
 
-      if (simulation === "r1" || simulation === "r1_paired") {
-        const delta = (request.delta as Record<string, any> | undefined) ?? {
-          caller_file: "frontend/src/services/ConnectAPI.ts",
-          caller_line: 25,
-          caller_symbol: "envConnectionAPI",
-          handler_file: "backend/score.py",
-          previous_handler_line: 971,
-          replacement_handler_line: 968,
-          old_route: "POST /backend_connection_configuation",
-          new_route: "POST /backend_connection_configuration",
-          parent_commit: "4f743dd186d8c9d6145727207fcc01966e02ba87",
-          commit: "e5ca90aeb1d453459eddc7f516d92c8ecc6acf24",
-          next_step:
-            "Update frontend/src/services/ConnectAPI.ts:25 to call POST /backend_connection_configuration.",
-        };
-        const callerId = `File:${delta.caller_file}`;
-        const handlerId = `File:${delta.handler_file}`;
-        const oldEpId = `Endpoint:${delta.old_route}`;
-        const newEpId = `Endpoint:${delta.new_route}`;
+    if (simulation === "r1" || simulation === "r1_paired") {
+      const delta = (request.delta as Record<string, any> | undefined) ?? {
+        caller_file: "frontend/src/services/ConnectAPI.ts",
+        caller_line: 25,
+        caller_symbol: "envConnectionAPI",
+        handler_file: "backend/score.py",
+        previous_handler_line: 971,
+        replacement_handler_line: 968,
+        old_route: "POST /backend_connection_configuation",
+        new_route: "POST /backend_connection_configuration",
+        parent_commit: "4f743dd186d8c9d6145727207fcc01966e02ba87",
+        commit: "e5ca90aeb1d453459eddc7f516d92c8ecc6acf24",
+        next_step:
+          "Update frontend/src/services/ConnectAPI.ts:25 to call POST /backend_connection_configuration.",
+      };
+      const callerId = `File:${delta.caller_file}`;
+      const handlerId = `File:${delta.handler_file}`;
+      const oldEpId = `Endpoint:${delta.old_route}`;
+      const newEpId = `Endpoint:${delta.new_route}`;
+      const activeCallerEp = simulation === "r1_paired" ? newEpId : oldEpId;
+      const checkCypher =
+        "MATCH (caller:File)-[cr:CALLS_ROUTE]->(ep:Endpoint {id: $checkedEp}) " +
+        "WHERE ep.origin IS NULL AND NOT EXISTS { MATCH (:Entity)-[:EXPOSES_ROUTE]->(ep) } " +
+        "RETURN caller.path AS caller, cr.line AS caller_line, ep.name AS missing_route";
 
-        // Reconstruct parent R1 state in isolated WASM graph, then apply backend-only or paired overlay
+      const { primary, analyzed } = runInRollbackTx(() => {
         this.execute(
-          sandbox,
+          db,
           "MERGE (f:Entity:File {id: $callerId}) SET f.path = $callerPath, f.name = $callerPath " +
             "MERGE (h:Entity:File {id: $handlerId}) SET h.path = $handlerPath, h.name = $handlerPath " +
             "MERGE (oldEp:Entity:Endpoint {id: $oldEpId}) SET oldEp.name = $oldRoute " +
@@ -1635,7 +1729,7 @@ export class Engine {
           true,
         );
         this.execute(
-          sandbox,
+          db,
           "MATCH (f:File {id: $callerId})-[r:CALLS_ROUTE]->(:Endpoint) " +
             "WHERE r.line = $callerLine OR endNode(r).name IN [$oldRoute, $newRoute] DELETE r",
           {
@@ -1648,7 +1742,7 @@ export class Engine {
           true,
         );
         this.execute(
-          sandbox,
+          db,
           "MATCH (h:File {id: $handlerId})-[r:EXPOSES_ROUTE]->(ep:Endpoint) " +
             "WHERE ep.name IN [$oldRoute, $newRoute] DELETE r",
           {
@@ -1660,7 +1754,7 @@ export class Engine {
           true,
         );
         this.execute(
-          sandbox,
+          db,
           "MATCH (h:File {id: $handlerId}), (newEp:Endpoint {id: $newEpId}) " +
             "MERGE (h)-[hr:EXPOSES_ROUTE]->(newEp) SET hr.line = $newLine, hr.file = $handlerPath",
           {
@@ -1672,10 +1766,8 @@ export class Engine {
           true,
           true,
         );
-        // Caller still calls old_route in backend-only; calls new_route in paired
-        const activeCallerEp = simulation === "r1_paired" ? newEpId : oldEpId;
         this.execute(
-          sandbox,
+          db,
           "MATCH (f:File {id: $callerId}), (ep:Endpoint {id: $epId}) " +
             "MERGE (f)-[cr:CALLS_ROUTE]->(ep) SET cr.line = $callerLine, cr.file = $callerPath",
           {
@@ -1687,290 +1779,236 @@ export class Engine {
           true,
           true,
         );
-        const checkCypher =
-          "MATCH (caller:File)-[cr:CALLS_ROUTE]->(ep:Endpoint {id: $checkedEp}) " +
-          "WHERE ep.origin IS NULL AND NOT EXISTS { MATCH (:Entity)-[:EXPOSES_ROUTE]->(ep) } " +
-          "RETURN caller.path AS caller, cr.line AS caller_line, ep.name AS missing_route";
-        const primary = this.execute(
-          sandbox,
+        const p = this.execute(
+          db,
           checkCypher,
           { checkedEp: oldEpId },
           true,
           true,
         );
-        const explained = this.execute(
-          sandbox,
-          `EXPLAIN ${checkCypher}`,
+        const a = this.profileOrExplain(
+          db,
+          checkCypher,
           { checkedEp: oldEpId },
           false,
-          false,
         );
-        const postMainCount = Number(
-          this.execute(
-            this.db,
-            "MATCH (n:Entity) RETURN count(n) AS c",
-            {},
-            true,
-            false,
-          ).envelope.rows[0]?.c ?? 0,
-        );
-        const isBroken = primary.envelope.rows.length > 0;
-        const visNodes: GraphNode[] = [
-          {
-            id: callerId,
-            label: "File",
-            properties: {
-              name: delta.caller_file,
-              path: delta.caller_file,
-            },
-          },
-          {
-            id: handlerId,
-            label: "File",
-            properties: {
-              name: delta.handler_file,
-              path: delta.handler_file,
-            },
-          },
-          ...(isBroken
-            ? [
-                {
-                  id: oldEpId,
-                  label: "Endpoint",
-                  properties: { name: delta.old_route },
-                },
-              ]
-            : []),
-          {
-            id: newEpId,
-            label: "Endpoint",
-            properties: { name: delta.new_route },
-          },
-        ];
-        const visEdges: GraphEdge[] = [
-          {
-            source: callerId,
-            type: "CALLS_ROUTE",
-            target: isBroken ? oldEpId : newEpId,
-            properties: {
-              file: delta.caller_file,
-              line: delta.caller_line,
-            },
-          },
-          {
-            source: handlerId,
-            type: "EXPOSES_ROUTE",
-            target: newEpId,
-            properties: {
-              file: delta.handler_file,
-              line: delta.replacement_handler_line,
-            },
-          },
-        ];
-        return {
-          verdict: isBroken ? "ACTION_REQUIRED" : "CLEAN",
-          what_if: {
-            kind: "R1_REPLAY",
-            variant: simulation,
-            title: isBroken
-              ? `Replay R1 (backend-only · ${String(delta.commit).slice(0, 7)}): stranded caller`
-              : `Replay R1 (paired fix · ${String(delta.commit).slice(0, 7)}): route finding cleared`,
-            caller_file: delta.caller_file,
-            caller_line: delta.caller_line,
-            caller_symbol: delta.caller_symbol,
-            handler_file: delta.handler_file,
-            previous_handler_line: delta.previous_handler_line,
-            replacement_handler_line: delta.replacement_handler_line,
-            old_route: delta.old_route,
-            new_route: delta.new_route,
-            endpoint: isBroken ? oldEpId : newEpId,
-            changed_file: delta.handler_file,
-            orphaned_callers: isBroken
-              ? [`${delta.caller_file}:${delta.caller_line}`]
-              : [],
-            next_step: isBroken ? delta.next_step : null,
-            parent_commit: delta.parent_commit,
-            commit: delta.commit,
-            sandbox_disposed: true,
-            main_store_unchanged: preMainCount === postMainCount,
-          },
-          query: primary.query,
-          params: primary.params,
-          envelope: primary.envelope,
-          plan: explained.envelope.plan ?? null,
-          engine_elapsed_ms: Number(this.elapsed.toFixed(4)),
-          wall_elapsed_ms: Number(
-            (performance.now() - this.started).toFixed(3),
-          ),
-          subgraph: { nodes: visNodes, edges: visEdges, truncated: false },
-          trace: this.trace.slice(),
-        };
-      }
+        return { primary: p, analyzed: a };
+      });
 
-      if (simulation === "l1") {
-        const invCypher =
-          "MATCH (f:File)-[c:CALLS_ROUTE]->(e:Endpoint) " +
-          "WHERE e.origin IS NULL AND NOT EXISTS { MATCH (:Entity)-[:EXPOSES_ROUTE]->(e) } " +
-          "RETURN f.path AS caller, c.line AS line, e.name AS route, f.id AS fileId, e.id AS epId " +
-          "ORDER BY caller, line";
-        const primary = this.execute(sandbox, invCypher, {}, true, true);
-        const explained = this.execute(
-          sandbox,
-          `EXPLAIN ${invCypher}`,
-          {},
-          false,
-          false,
-        );
-        const postMainCount = Number(
-          this.execute(
-            this.db,
-            "MATCH (n:Entity) RETURN count(n) AS c",
-            {},
-            true,
-            false,
-          ).envelope.rows[0]?.c ?? 0,
-        );
-        const first = primary.envelope.rows[0];
-        const hitIds = primary.envelope.rows
-          .flatMap((r) => [String(r.fileId), String(r.epId)])
-          .filter(Boolean);
-        return {
-          verdict: primary.envelope.rows.length ? "ACTION_REQUIRED" : "CLEAN",
-          what_if: {
-            kind: "LIVE_UPSTREAM_ORPHAN",
-            title: first
-              ? `Live upstream finding (L1): ${first.caller}:${first.line} -> ${first.route}`
-              : "No stranded internal callers in this snapshot",
-            caller_file: first?.caller ?? null,
-            caller_line: first?.line ?? null,
-            old_route: first?.route ?? null,
-            endpoint: first?.epId ?? null,
-            changed_file: first?.caller ?? null,
-            orphaned_callers: primary.envelope.rows.map(
-              (r) => `${r.caller}:${r.line} (${r.route})`,
-            ),
-            sandbox_disposed: true,
-            main_store_unchanged: preMainCount === postMainCount,
+      const postCounts = this.storeCounts(db);
+      const isBroken = primary.envelope.rows.length > 0;
+      const visNodes: GraphNode[] = [
+        {
+          id: callerId,
+          label: "File",
+          properties: {
+            name: delta.caller_file,
+            path: delta.caller_file,
           },
-          query: primary.query,
-          params: primary.params,
-          envelope: primary.envelope,
-          plan: explained.envelope.plan ?? null,
-          engine_elapsed_ms: Number(this.elapsed.toFixed(4)),
-          wall_elapsed_ms: Number(
-            (performance.now() - this.started).toFixed(3),
-          ),
-          subgraph: this.subgraph(hitIds),
-          trace: this.trace.slice(),
-        };
-      }
+        },
+        {
+          id: handlerId,
+          label: "File",
+          properties: {
+            name: delta.handler_file,
+            path: delta.handler_file,
+          },
+        },
+        ...(isBroken
+          ? [
+              {
+                id: oldEpId,
+                label: "Endpoint",
+                properties: { name: delta.old_route },
+              },
+            ]
+          : []),
+        {
+          id: newEpId,
+          label: "Endpoint",
+          properties: { name: delta.new_route },
+        },
+      ];
+      const visEdges: GraphEdge[] = [
+        {
+          source: callerId,
+          type: "CALLS_ROUTE",
+          target: isBroken ? oldEpId : newEpId,
+          properties: {
+            file: delta.caller_file,
+            line: delta.caller_line,
+          },
+        },
+        {
+          source: handlerId,
+          type: "EXPOSES_ROUTE",
+          target: newEpId,
+          properties: {
+            file: delta.handler_file,
+            line: delta.replacement_handler_line,
+          },
+        },
+      ];
+      return {
+        verdict: isBroken ? "ACTION_REQUIRED" : "CLEAN",
+        what_if: {
+          kind: "R1_REPLAY",
+          variant: simulation,
+          title: isBroken
+            ? `Replay R1 (backend-only · ${String(delta.commit).slice(0, 7)}): stranded caller`
+            : `Replay R1 (paired fix · ${String(delta.commit).slice(0, 7)}): route finding cleared`,
+          caller_file: delta.caller_file,
+          caller_line: delta.caller_line,
+          caller_symbol: delta.caller_symbol,
+          handler_file: delta.handler_file,
+          previous_handler_line: delta.previous_handler_line,
+          replacement_handler_line: delta.replacement_handler_line,
+          old_route: delta.old_route,
+          new_route: delta.new_route,
+          endpoint: isBroken ? oldEpId : newEpId,
+          changed_file: delta.handler_file,
+          orphaned_callers: isBroken
+            ? [`${delta.caller_file}:${delta.caller_line}`]
+            : [],
+          next_step: isBroken ? delta.next_step : null,
+          parent_commit: delta.parent_commit,
+          commit: delta.commit,
+          sandbox_disposed: true,
+          transaction_rolled_back: true,
+          main_store_unchanged:
+            preCounts.nodes === postCounts.nodes &&
+            preCounts.edges === postCounts.edges,
+        },
+        query: primary.query,
+        params: primary.params,
+        envelope: primary.envelope,
+        plan: analyzed.plan,
+        engine_elapsed_ms: Number(this.elapsed.toFixed(4)),
+        wall_elapsed_ms: Number((performance.now() - this.started).toFixed(3)),
+        subgraph: { nodes: visNodes, edges: visEdges, truncated: false },
+        trace: this.trace.slice(),
+      };
+    }
 
-      if (simulation === "orphaned_route") {
-        const pairRows = this.execute(
-          sandbox,
-          "MATCH (caller:Entity)-[:CALLS_ROUTE]->(ep:Endpoint)<-[:EXPOSES_ROUTE]-(prov:Entity) " +
-            "RETURN ep.id AS epId, collect(DISTINCT caller.id)[0] AS callerId, " +
-            "collect(DISTINCT prov.id)[0] AS provId ORDER BY epId LIMIT 1",
-          {},
-          true,
-          false,
-        ).envelope.rows;
-        const targetEp =
-          pairRows[0]?.epId ??
-          seed.nodes.find((n) => n.label === "Endpoint")?.id;
-        if (!targetEp)
-          throw new Error("No HTTP/RPC Endpoint in this snapshot to simulate.");
+    if (simulation === "orphaned_route") {
+      const pairRows = this.execute(
+        db,
+        "MATCH (caller:Entity)-[:CALLS_ROUTE]->(ep:Endpoint)<-[:EXPOSES_ROUTE]-(prov:Entity) " +
+          "RETURN ep.id AS epId, collect(DISTINCT caller.id)[0] AS callerId, " +
+          "collect(DISTINCT prov.id)[0] AS provId ORDER BY epId LIMIT 1",
+        {},
+        true,
+        false,
+        true,
+      ).envelope.rows;
+      const targetEp =
+        pairRows[0]?.epId ?? seed.nodes.find((n) => n.label === "Endpoint")?.id;
+      if (!targetEp)
+        throw new Error("No HTTP/RPC Endpoint in this snapshot to simulate.");
+      const checkCypher =
+        "MATCH (caller:Entity)-[r:CALLS_ROUTE]->(ep:Endpoint {id: $endpointId}) " +
+        "WHERE NOT EXISTS { MATCH (:Entity)-[:EXPOSES_ROUTE]->(ep) } " +
+        "RETURN caller.id AS orphaned_caller, ep.id AS missing_endpoint, properties(r) AS evidence";
+
+      const { primary, analyzed } = runInRollbackTx(() => {
         this.execute(
-          sandbox,
+          db,
           "MATCH (:Entity)-[r:EXPOSES_ROUTE]->(ep:Endpoint {id: $endpointId}) DELETE r",
           { endpointId: targetEp },
           true,
           true,
         );
-        const checkCypher =
-          "MATCH (caller:Entity)-[r:CALLS_ROUTE]->(ep:Endpoint {id: $endpointId}) " +
-          "WHERE NOT EXISTS { MATCH (:Entity)-[:EXPOSES_ROUTE]->(ep) } " +
-          "RETURN caller.id AS orphaned_caller, ep.id AS missing_endpoint, properties(r) AS evidence";
-        const primary = this.execute(
-          sandbox,
+        const p = this.execute(
+          db,
           checkCypher,
           { endpointId: targetEp },
           true,
           true,
         );
-        const explained = this.execute(
-          sandbox,
-          `EXPLAIN ${checkCypher}`,
+        const a = this.profileOrExplain(
+          db,
+          checkCypher,
           { endpointId: targetEp },
           false,
-          false,
         );
-        const postMainCount = Number(
-          this.execute(
-            this.db,
-            "MATCH (n:Entity) RETURN count(n) AS c",
-            {},
-            true,
-            false,
-          ).envelope.rows[0]?.c ?? 0,
-        );
-        const hitIds = [
-          targetEp,
-          pairRows[0]?.provId,
-          ...primary.envelope.rows.map((r) => String(r.orphaned_caller)),
-        ].filter((v): v is string => typeof v === "string" && Boolean(v));
-        return {
-          verdict: primary.envelope.rows.length ? "ACTION_REQUIRED" : "CLEAN",
-          what_if: {
-            kind: "ORPHANED_ROUTE",
-            title: `Counterfactual: handler removed/renamed on ${targetEp}`,
-            endpoint: targetEp,
-            orphaned_callers: primary.envelope.rows.map((r) =>
-              String(r.orphaned_caller),
-            ),
-            sandbox_disposed: true,
-            main_store_unchanged: preMainCount === postMainCount,
-          },
-          query: primary.query,
-          params: primary.params,
-          envelope: primary.envelope,
-          plan: explained.envelope.plan ?? null,
-          engine_elapsed_ms: Number(this.elapsed.toFixed(4)),
-          wall_elapsed_ms: Number(
-            (performance.now() - this.started).toFixed(3),
-          ),
-          subgraph: this.subgraph(hitIds),
-          trace: this.trace.slice(),
-        };
-      }
+        return { primary: p, analyzed: a };
+      });
 
-      const baseCves = this.cves();
-      const dormant =
-        baseCves.findings?.find(
-          (f: Record<string, any>) =>
-            f.state !== "reachable" || f.sink_status === "package_only",
-        ) ?? baseCves.findings?.[0];
-      const routeRow = this.execute(
-        sandbox,
-        "MATCH (ep:Endpoint)<-[:EXPOSES_ROUTE]-(h:Entity) " +
-          "OPTIONAL MATCH (owner:File)-[:DECLARES]->(h) " +
-          "WITH ep, CASE WHEN h:File THEN h.id ELSE owner.id END AS fileId " +
-          "WHERE fileId IS NOT NULL RETURN ep.id AS epId, fileId ORDER BY epId LIMIT 1",
-        {},
-        true,
-        false,
-      ).envelope.rows[0];
-      if (!dormant || !routeRow)
-        throw new Error(
-          "Snapshot needs at least one Endpoint and one OSV Advisory to simulate.",
-        );
-      const injectedSinks =
-        Array.isArray(dormant.vulnerable_sinks) &&
-        dormant.vulnerable_sinks.length
-          ? dormant.vulnerable_sinks.slice(0, 2)
-          : [String(dormant.package || "vulnerable_sink")];
+      const postCounts = this.storeCounts(db);
+      const hitIds = [
+        targetEp,
+        pairRows[0]?.provId,
+        ...primary.envelope.rows.map((r) => String(r.orphaned_caller)),
+      ].filter((v): v is string => typeof v === "string" && Boolean(v));
+      return {
+        verdict: primary.envelope.rows.length ? "ACTION_REQUIRED" : "CLEAN",
+        what_if: {
+          kind: "ORPHANED_ROUTE",
+          title: `Counterfactual: handler removed/renamed on ${targetEp}`,
+          endpoint: targetEp,
+          orphaned_callers: primary.envelope.rows.map((r) =>
+            String(r.orphaned_caller),
+          ),
+          sandbox_disposed: true,
+          transaction_rolled_back: true,
+          main_store_unchanged:
+            preCounts.nodes === postCounts.nodes &&
+            preCounts.edges === postCounts.edges,
+        },
+        query: primary.query,
+        params: primary.params,
+        envelope: primary.envelope,
+        plan: analyzed.plan,
+        engine_elapsed_ms: Number(this.elapsed.toFixed(4)),
+        wall_elapsed_ms: Number((performance.now() - this.started).toFixed(3)),
+        subgraph: this.subgraph(hitIds),
+        trace: this.trace.slice(),
+      };
+    }
+
+    const dormant =
+      baseCves?.findings?.find(
+        (f: Record<string, any>) =>
+          f.state !== "reachable" || f.sink_status === "package_only",
+      ) ?? baseCves?.findings?.[0];
+    const routeRow = this.execute(
+      db,
+      "MATCH (ep:Endpoint)<-[:EXPOSES_ROUTE]-(h:Entity) " +
+        "OPTIONAL MATCH (owner:File)-[:DECLARES]->(h) " +
+        "WITH ep, CASE WHEN h:File THEN h.id ELSE owner.id END AS fileId " +
+        "WHERE fileId IS NOT NULL RETURN ep.id AS epId, fileId ORDER BY epId LIMIT 1",
+      {},
+      true,
+      false,
+      true,
+    ).envelope.rows[0];
+    if (!dormant || !routeRow)
+      throw new Error(
+        "Snapshot needs at least one Endpoint and one OSV Advisory to simulate.",
+      );
+    const injectedSinks =
+      Array.isArray(dormant.vulnerable_sinks) && dormant.vulnerable_sinks.length
+        ? dormant.vulnerable_sinks.slice(0, 2)
+        : [String(dormant.package || "vulnerable_sink")];
+    const deltaCypher =
+      "MATCH (ep:Endpoint {id: $epId}) " +
+      "MATCH (f:File {id: $fileId})-[imp:IMPORTS_PKG]->(pkg:Package {id: $pkgId})" +
+      "<-[:AFFECTS]-(v:Vulnerability {id: $vulnId}) " +
+      "OPTIONAL MATCH (:File)-[:DECLARES_ENV|READS_ENV]->(env:EnvVar) " +
+      "RETURN ep.id AS endpoint, f.path AS changed_file, pkg.name AS package, " +
+      "pkg.version AS version, v.cve_id AS cve_id, v.severity AS severity, " +
+      "v.cvss AS cvss, imp.imported_symbols AS matched_sinks, " +
+      "collect(DISTINCT env.name)[0..8] AS exposed_envs";
+    const deltaParams: Properties = {
+      epId: routeRow.epId,
+      fileId: routeRow.fileId,
+      pkgId: dormant.package_id,
+      vulnId: dormant.vulnerability_id,
+    };
+
+    const { primary, analyzed } = runInRollbackTx(() => {
       this.execute(
-        sandbox,
+        db,
         "MATCH (f:File {id: $fileId}), (p:Package {id: $pkgId}) " +
           "MERGE (f)-[r:IMPORTS_PKG]->(p) " +
           "SET r.imported_symbols = $sinks, r.extractor = 'wasm-counterfactual'",
@@ -1982,105 +2020,73 @@ export class Engine {
         true,
         true,
       );
-      const deltaCypher =
-        "MATCH (ep:Endpoint {id: $epId}) " +
-        "MATCH (f:File {id: $fileId})-[imp:IMPORTS_PKG]->(pkg:Package {id: $pkgId})" +
-        "<-[:AFFECTS]-(v:Vulnerability {id: $vulnId}) " +
-        "OPTIONAL MATCH (:File)-[:DECLARES_ENV|READS_ENV]->(env:EnvVar) " +
-        "RETURN ep.id AS endpoint, f.path AS changed_file, pkg.name AS package, " +
-        "pkg.version AS version, v.cve_id AS cve_id, v.severity AS severity, " +
-        "v.cvss AS cvss, imp.imported_symbols AS matched_sinks, " +
-        "collect(DISTINCT env.name)[0..8] AS exposed_envs";
-      const deltaParams: Properties = {
-        epId: routeRow.epId,
-        fileId: routeRow.fileId,
-        pkgId: dormant.package_id,
-        vulnId: dormant.vulnerability_id,
-      };
-      const primary = this.execute(
-        sandbox,
-        deltaCypher,
-        deltaParams,
-        true,
-        true,
-      );
-      const explained = this.execute(
-        sandbox,
-        `EXPLAIN ${deltaCypher}`,
-        deltaParams,
-        false,
-        false,
-      );
-      const postMainCount = Number(
-        this.execute(
-          this.db,
-          "MATCH (n:Entity) RETURN count(n) AS c",
-          {},
-          true,
-          false,
-        ).envelope.rows[0]?.c ?? 0,
-      );
-      const row = primary.envelope.rows[0] ?? {};
-      const visNodes = seed.nodes.filter((n) =>
-        [
-          routeRow.epId,
-          routeRow.fileId,
-          dormant.package_id,
-          dormant.vulnerability_id,
-        ].includes(n.id),
-      );
-      const visEdges: GraphEdge[] = [
-        {
-          source: routeRow.fileId,
-          type: "EXPOSES_ROUTE",
-          target: routeRow.epId,
-          properties: { kind: "route" },
+      const p = this.execute(db, deltaCypher, deltaParams, true, true);
+      const a = this.profileOrExplain(db, deltaCypher, deltaParams, false);
+      return { primary: p, analyzed: a };
+    });
+
+    const postCounts = this.storeCounts(db);
+    const row = primary.envelope.rows[0] ?? {};
+    const visNodes = seed.nodes.filter((n) =>
+      [
+        routeRow.epId,
+        routeRow.fileId,
+        dormant.package_id,
+        dormant.vulnerability_id,
+      ].includes(n.id),
+    );
+    const visEdges: GraphEdge[] = [
+      {
+        source: routeRow.fileId,
+        type: "EXPOSES_ROUTE",
+        target: routeRow.epId,
+        properties: { kind: "route" },
+      },
+      {
+        source: routeRow.fileId,
+        type: "IMPORTS_PKG",
+        target: dormant.package_id,
+        properties: {
+          evidence: `counterfactual import (${injectedSinks.join(", ")})`,
         },
-        {
-          source: routeRow.fileId,
-          type: "IMPORTS_PKG",
-          target: dormant.package_id,
-          properties: {
-            evidence: `counterfactual import (${injectedSinks.join(", ")})`,
-          },
-        },
-        {
-          source: dormant.vulnerability_id,
-          type: "AFFECTS",
-          target: dormant.package_id,
-          properties: { severity: dormant.severity },
-        },
-      ];
-      return {
-        verdict: "ACTION_REQUIRED",
-        what_if: {
-          kind: "NEW_ZERO_LOCKFILE_CVE",
-          title: `0-Lockfile-Diff Exposure: ${row.cve_id || dormant.advisory_id} (${row.severity || dormant.severity})`,
-          cve_id: row.cve_id || dormant.advisory_id,
-          severity: row.severity || dormant.severity,
-          cvss: row.cvss ?? dormant.cvss,
-          package: `${row.package || dormant.package}@${row.version || dormant.version}`,
-          previous_status:
-            dormant.state === "reachable" ? dormant.sink_status : dormant.state,
-          current_status: "sink_reachable",
-          endpoint: routeRow.epId,
-          changed_file: row.changed_file || routeRow.fileId,
-          matched_sinks: row.matched_sinks || injectedSinks,
-          exposed_envs: row.exposed_envs || [],
-          sandbox_disposed: true,
-          main_store_unchanged: preMainCount === postMainCount,
-        },
-        query: primary.query,
-        params: primary.params,
-        envelope: primary.envelope,
-        plan: explained.envelope.plan ?? null,
-        engine_elapsed_ms: Number(this.elapsed.toFixed(4)),
-        wall_elapsed_ms: Number((performance.now() - this.started).toFixed(3)),
-        subgraph: { nodes: visNodes, edges: visEdges, truncated: false },
-        trace: this.trace.slice(),
-      };
-    } finally {
-      sandbox.free?.();
-    }
+      },
+      {
+        source: dormant.vulnerability_id,
+        type: "AFFECTS",
+        target: dormant.package_id,
+        properties: { severity: dormant.severity },
+      },
+    ];
+    return {
+      verdict: "ACTION_REQUIRED",
+      what_if: {
+        kind: "NEW_ZERO_LOCKFILE_CVE",
+        title: `0-Lockfile-Diff Exposure: ${row.cve_id || dormant.advisory_id} (${row.severity || dormant.severity})`,
+        cve_id: row.cve_id || dormant.advisory_id,
+        severity: row.severity || dormant.severity,
+        cvss: row.cvss ?? dormant.cvss,
+        package: `${row.package || dormant.package}@${row.version || dormant.version}`,
+        previous_status:
+          dormant.state === "reachable" ? dormant.sink_status : dormant.state,
+        current_status: "sink_reachable",
+        endpoint: routeRow.epId,
+        changed_file: row.changed_file || routeRow.fileId,
+        matched_sinks: row.matched_sinks || injectedSinks,
+        exposed_envs: row.exposed_envs || [],
+        sandbox_disposed: true,
+        transaction_rolled_back: true,
+        main_store_unchanged:
+          preCounts.nodes === postCounts.nodes &&
+          preCounts.edges === postCounts.edges,
+      },
+      query: primary.query,
+      params: primary.params,
+      envelope: primary.envelope,
+      plan: analyzed.plan,
+      engine_elapsed_ms: Number(this.elapsed.toFixed(4)),
+      wall_elapsed_ms: Number((performance.now() - this.started).toFixed(3)),
+      subgraph: { nodes: visNodes, edges: visEdges, truncated: false },
+      trace: this.trace.slice(),
+    };
   }
 }

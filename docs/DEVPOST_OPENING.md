@@ -1,7 +1,7 @@
 BlastRadius checks a code patch against a local Relate graph to catch broken API calls, contract mismatches, Compose env regressions, and newly reachable CVEs before you merge.
 
 - [Short demo video (60 s)](https://www.youtube.com/watch?v=_Bm_x43n6rA)
-- [Live Relate WASM Cypher in browser](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) runs the `ORPHANED_ROUTE` query directly in Relate WASM (`backend/locustperf.py:41`), shows the `EXPLAIN` plan, and lets you test fresh FastAPI, Flask, Express, Rust Axum, or Go route edits with no install.
+- [Live Relate WASM Cypher in browser](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) runs the `ORPHANED_ROUTE` query directly in Relate WASM 1.6.0 (`backend/locustperf.py:41`), shows live `PROFILE` rows and db hits, runs explicit `begin()`/`rollback()` what-if transactions in Diff gate, and tests fresh FastAPI, Flask, Express, Rust Axum, or Go route edits with no install.
 - [Native demo (`judge-demo-v2`, 350 KB)](https://github.com/James-Begin/BlastRadius/releases/tag/judge-demo-v2) runs `blast-radius index` and `what-if` on pinned source edits without cloning the full repo. One command returns `ACTION_REQUIRED` for the route rename and `CLEAN` after updating the caller.
 - [Upstream bug report](https://github.com/neo4j-labs/llm-graph-builder/issues/1660) and [fix PR #1662](https://github.com/neo4j-labs/llm-graph-builder/pull/1662) track an unfixed Locust caller in `llm-graph-builder` still sending `GET /sources_list` after the handler switched to `POST`.
 
