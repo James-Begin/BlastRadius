@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/432d104d-fc0a-4fa8-9574-03a1fe838bae
 | --- | --- | --- | --- |
 | Browser Cypher & fresh edit (Relate WASM) | None | Open [Studio Cypher tab](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) or click "Check a fresh source edit" in Diff gate | Returns `backend/locustperf.py:41` (`GET /sources_list`) live in WASM; editing a FastAPI or Rust Axum route flips `ACTION_REQUIRED` to `CLEAN` |
 | Standalone native CLI (`judge-demo-v2`) | `uv` + Python 3.12 (350 KB standalone tarball) | `uv run --frozen --python 3.12 python judge-demo/run.py` | Runs `index` and `what-if` on pinned Git patches: `ACTION_REQUIRED` then `CLEAN`, identical baseline SHA-256 |
-| Stock Relate CLI (zero clone) | Relate CLI 1.2.0 (single 30 MB `.rl` download) | `curl -fsSL https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl -o llm-graph-builder.rl && relate --database llm-graph-builder.rl --read-only` (one-liner below) | 1 row: `backend/locustperf.py:41` (`GET /sources_list`) |
+| Stock Relate CLI (zero clone) | Relate CLI 1.6.0 (single 30 MB `.rl` download) | `curl -fsSL https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl -o llm-graph-builder.rl && relate --database llm-graph-builder.rl --read-only` (one-liner below) | 1 row: `backend/locustperf.py:41` (`GET /sources_list`) |
 
 The [standalone native judge demo](judge-demo/) runs `blast-radius index` and `what-if`
 on two pinned files, with input patches, exact Relate Cypher, both source locations,
@@ -148,7 +148,7 @@ relate --database llm-graph-builder.rl --read-only --mode table \
   'MATCH (f:File)-[c:CALLS_ROUTE]->(e:Endpoint) WHERE e.origin IS NULL AND NOT ()-[:EXPOSES_ROUTE]->(e) RETURN f.path AS caller, c.line AS line, e.name AS route ORDER BY caller, line'
 ```
 
-Inside a clone without `relate` on your `PATH`, install the signed binary once via `python3 extension/install-relate.py --destination .tools/relate-v1.2.0` and run `.tools/relate-v1.2.0/relate --database demos/llm-graph-builder.rl --read-only`.
+Inside a clone without `relate` on your `PATH`, install the signed binary once via `python3 extension/install-relate.py --destination .tools/relate-v1.6.0` and run `.tools/relate-v1.6.0/relate --database demos/llm-graph-builder.rl --read-only`.
 
 ```text
 +-------------------------+------+---------------------+
@@ -162,7 +162,7 @@ One row, and it is the live upstream bug. `e.origin IS NULL` restricts the query
 
 ## How it uses Relate
 
-BlastRadius runs Relate in single-file mode: one `.rl` file per repository, opened with `relate-db` 1.1.0 and Relate CLI 1.2.0. The browser build loads JSON exports of those same stores into `@relate/relate-wasm` 1.1.0 in a Web Worker.
+BlastRadius runs Relate in single-file mode: one `.rl` file per repository, opened with `relate-db` 1.6.0 and Relate CLI 1.6.0. The browser build loads JSON exports of those same stores into `@relate/relate-wasm` 1.6.0 in a Web Worker.
 
 Single-file mode lets the store live alongside the code in Git, open `--read-only` for the CLI and MCP server at the same time, and fork a disposable scratch store for `what-if` with a plain file copy and no server process.
 

@@ -12,7 +12,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.2.0"
+VERSION = "1.6.0"
 BASE = f"https://github.com/relatedb/relate/releases/download/v{VERSION}"
 # Same release key, identity and namespace as the official relatedb.ai installer.
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHgv/GHY5mtv/HopH/J/T7KrTT7eOVFEG2ueT4iRKwbK"

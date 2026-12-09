@@ -1661,7 +1661,7 @@ export default function App() {
               <div className="engine-label">
                 <span className={`status-dot ${loading ? "pending" : ""}`} />
                 <strong>Relate WASM</strong>
-                <span>1.1.0</span>
+                <span>1.6.0</span>
               </div>
               <p>
                 Queries execute in this browser. Your imported source graph

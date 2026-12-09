@@ -192,7 +192,7 @@ def walk(client: Client, envelope: dict[str, Any]) -> None:
             {
                 "statement": "CREATE VECTOR INDEX symbol_vec IF NOT EXISTS "
                 "FOR (s:Symbol) ON (s.embedding) "
-                f"OPTIONS {{indexConfig: {{'vector.dimensions': {dimension}}}}}"
+                f"OPTIONS {{indexConfig: {{`vector.dimensions`: {dimension}}}}}"
             },
         )
     found = client.call("read_cypher", {"statement": "MATCH (n:Entity) RETURN count(n) AS nodes"})

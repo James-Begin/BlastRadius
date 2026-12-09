@@ -106,7 +106,7 @@ def create_search_indexes(connection, graph: Graph) -> None:
             raise ValueError("Embedding dimensions must agree and be between 1 and 4096")
         connection.execute(
             "CREATE VECTOR INDEX symbol_vec IF NOT EXISTS FOR (s:Symbol) ON (s.embedding) "
-            "OPTIONS {indexConfig: {'vector.dimensions': $dimensions}}",
+            "OPTIONS {indexConfig: {`vector.dimensions`: $dimensions}}",
             {"dimensions": next(iter(dimensions))},
         )
 

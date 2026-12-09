@@ -102,13 +102,13 @@ BlastRadius Studio loads a JSON export of the same graph into Relate WASM in a W
 
 ## How it uses Relate
 
-BlastRadius uses Relate in single-file mode: one `.rl` file per repository, opened with `relate-db` 1.1.0 and Relate CLI 1.2.0 (`ontology.yaml` defines 10 node labels and 19 relationship types). One file sits alongside the repo in Git and opens `--read-only` for CLI and MCP queries. Forking a scratch store for a `what-if` transaction is a plain file copy with no database server to manage.
+BlastRadius uses Relate in single-file mode: one `.rl` file per repository, opened with `relate-db` 1.6.0 and Relate CLI 1.6.0 (`ontology.yaml` defines 10 node labels and 19 relationship types). One file sits alongside the repo in Git and opens `--read-only` for CLI and MCP queries. Forking a scratch store for a `what-if` transaction is a plain file copy with no database server to manage.
 
-- `relate-db` 1.1.0 explicit transactions with rollback for every `what-if` check
+- `relate-db` 1.6.0 explicit transactions with rollback for every `what-if` check
 - Cypher 25 quantified path patterns for multi-hop route, contract, env, and advisory invariants
 - `KEY` constraints on one shared `:Entity` label
 - `FULLTEXT` plus 384-dimension `VECTOR` indexes fused in one hybrid search statement
-- `@relate/relate-wasm` 1.1.0 in a Web Worker for BlastRadius Studio
+- `@relate/relate-wasm` 1.6.0 in a Web Worker for BlastRadius Studio
 - Native extension (`relate run blast-radius`) and `TOON` output for agents
 
 Both `search_entities` (`FULLTEXT`) and `symbol_vec` (1,084 384-dim `VECTOR` embeddings) are online in `llm-graph-builder.rl` and fuse in one Cypher 25 query via stock Relate CLI:

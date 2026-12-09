@@ -38,19 +38,19 @@ Index the clean Git repository root before editing. Set `--db` to that baseline 
 
 ## 2. Native Relate CLI extension (`extension/blast-radius`)
 
-Install the signed official `Relate CLI v1.2.0` and register the extension:
+Install the signed official `Relate CLI v1.6.0` and register the extension:
 
 ```sh
-python3 extension/install-relate.py --destination .tools/relate-v1.2.0
+python3 extension/install-relate.py --destination .tools/relate-v1.6.0
 export XDG_CONFIG_HOME="$PWD/.blastradius/relate-config"
-.tools/relate-v1.2.0/relate extension install blast-radius --from extension/blast-radius
-.tools/relate-v1.2.0/relate extension list
+.tools/relate-v1.6.0/relate extension install blast-radius --from extension/blast-radius
+.tools/relate-v1.6.0/relate extension list
 ```
 
 Run the extension to index a repository into a fresh `.rl` store through Relate's host-owned MCP tools (`update_schema`, `write_cypher`, `read_cypher`, and `report_output`):
 
 ```sh
-.tools/relate-v1.2.0/relate run blast-radius /absolute/path/to/repository --database /absolute/path/to/new.rl
+.tools/relate-v1.6.0/relate run blast-radius /absolute/path/to/repository --database /absolute/path/to/new.rl
 ```
 
 Supported flags include `--no-history`, `--max-commits`, `--scan-cves` (or `--scan-osv`), `--embeddings`, `--max-symbols`, `--cache-dir`, and `--first-party-git`.
@@ -59,5 +59,5 @@ Supported flags include `--no-history`, `--max-commits`, `--scan-cves` (or `--sc
 
 ```sh
 uv run pytest tests/test_mcp.py tests/test_extension.py tests/test_transactional_diff.py tests/test_replay.py
-RELATE_BINARY="$PWD/.tools/relate-v1.2.0/relate" uv run pytest tests/test_extension.py
+RELATE_BINARY="$PWD/.tools/relate-v1.6.0/relate" uv run pytest tests/test_extension.py
 ```

@@ -13,7 +13,7 @@
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.0",
     "@fontsource-variable/jetbrains-mono": "^5.2.0",
-    "@relate/relate-wasm": "1.1.0",
+    "@relate/relate-wasm": "https://github.com/relatedb/relate/releases/download/v1.6.0/relate-relate-wasm-1.6.0.tgz",
     "lucide-react": "^0.468.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

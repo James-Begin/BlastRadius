@@ -487,7 +487,7 @@ export class Engine {
         }
         write(
           "CREATE VECTOR INDEX symbol_vec FOR (s:Symbol) ON (s.embedding) " +
-            'OPTIONS {indexConfig:{"vector.dimensions":$dimensions}}',
+            "OPTIONS {indexConfig:{`vector.dimensions`:$dimensions}}",
           { dimensions: dimension },
         );
       }
