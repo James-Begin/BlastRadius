@@ -1237,10 +1237,10 @@ export default function App() {
         : "What-if replay";
   const replaySubtitle =
     whatIf?.kind === "R1_REPLAY"
-      ? `Isolated sandbox replay of ${shortSha(whatIf.commit)}; ${variantPaired ? "caller delta applied" : "backend half only"}.`
+      ? `Transactional rollback replay of ${shortSha(whatIf.commit)}; ${variantPaired ? "caller delta applied" : "backend half only"}.`
       : whatIf?.kind === "LIVE_UPSTREAM_ORPHAN"
         ? `Static finding at pinned revision ${shortSha(pinnedRevision)}, not a live upstream query.`
-        : "Isolated sandbox replay of the proposed change.";
+        : "Transactional rollback replay of the proposed change.";
   const whatIfCard = whatIf ? (
     <section className="whatif-card whatif-focus" aria-label="What-if verdict">
       <div className="whatif-badge-row">

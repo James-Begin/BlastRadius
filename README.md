@@ -113,9 +113,11 @@ With `--fail-on findings`, the exit code is `0` for no new findings, `2` for fin
 
 [BlastRadius Studio](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&mode=diff&case=r1) runs `@relate/relate-wasm` 1.6.0 in a Web Worker over JSON exports of the committed stores. Open the [live Cypher tab](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) to run preset or custom read-only Cypher queries (`{ readOnly: true }`, engine-enforced) and inspect live `PROFILE` operator plans with observed rows and db hits (including the `ORPHANED_ROUTE` query returning `backend/locustperf.py:41`). In Diff gate, R1 replays the exported native delta ([`r1.delta.json`](web/public/seeds/r1.delta.json)) inside an explicit Relate WASM `begin()`/`rollback()` transaction directly on the loaded store, and "Check a fresh source edit" runs live FastAPI, Flask, Express, Rust Axum, or Go route snippets.
 
-| Handler file alone | With the frontend file |
+| Handler file alone (WASM rollback transaction) | With the frontend file (WASM rollback transaction) |
 | --- | --- |
-| <img src="docs/screenshots/studio-whatif.jpg" alt="Studio Diff gate on R1, backend half only: ACTION_REQUIRED, ConnectAPI.ts:25 still calls POST /backend_connection_configuation"> | <img src="docs/screenshots/studio-r1-paired.jpg" alt="Studio Diff gate on R1 with the caller delta applied: CLEAN, route finding cleared"> |
+| <img src="docs/screenshots/studio-whatif.jpg" alt="Studio Diff gate on R1, backend half only: ACTION_REQUIRED, Transaction rolled back, main store unchanged: true, ConnectAPI.ts:25 still calls POST /backend_connection_configuation"> | <img src="docs/screenshots/studio-r1-paired.jpg" alt="Studio Diff gate on R1 with the caller delta applied: CLEAN, Transaction rolled back, main store unchanged: true, route finding cleared"> |
+| **Live Cypher console (Relate WASM 1.6.0)** | **Live PROFILE plan (observed rows & db hits)** |
+| <img src="docs/screenshots/studio-cypher-160.jpg" alt="Studio Cypher tab running Relate WASM 1.6.0 returning backend/locustperf.py line 41 GET /sources_list in 3.00 ms"> | <img src="docs/screenshots/studio-profile-160.jpg" alt="Studio PROFILE tab showing live Relate 1.6.0 operator tree with ProduceResults 1 rows 0 db hits and Expand 1 rows 72 db hits"> |
 
 To run Studio locally: `cd web && npm ci && npm run build && npm run preview`.
 
