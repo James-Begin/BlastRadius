@@ -285,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     fa = summary["flagship_ansible"]
     print(
-        f"\nFlagship receipt ({FLAGSHIP_TASK}): "
+        f"\nExample task ({FLAGSHIP_TASK}): "
         f"BlastRadius {fa['blastradius']['resolved']}/3 ({', '.join(fa['blastradius']['req'])}) vs "
         f"Baseline {fa['baseline']['resolved']}/3 ({', '.join(fa['baseline']['req'])})"
     )

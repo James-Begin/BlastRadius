@@ -182,9 +182,9 @@ Paired task-level results for BlastRadius vs. baseline (51 tasks): `+8.5` pp Pas
 | `NodeBB/NodeBB` | 1 | 0/3 (0.0%) | 0/3 (0.0%) | 0.0 pp |
 | `navidrome/navidrome` | 3 | 4/9 (44.4%) | 6/9 (66.7%) | -22.2 pp |
 
-### Concrete task receipt (`ansible/ansible`, `b748edea`)
+### Example task (`ansible/ansible`, `b748edea`)
 
-Task `instance_ansible__ansible-b748edea457a4576847a1027567812` asks to implement `prepare_multipart(fields)` in `lib/ansible/module_utils/urls.py`. Baseline fails `test/units/module_utils/urls/test_prepare_multipart.py::test_prepare_multipart` in all three replicates (`45/46` tests passed, `0/3` resolved; rep 1 wall time `85.1 s`). In the BlastRadius arm, the agent invokes `agent_brief` on `lib/ansible/module_utils/urls.py` (`152` caller files, `5` direct callee files) and runs `verify_diff` (`11.21 ms` across `16` direct callers and `12` tests), passing `46/46` required tests across all `3/3` replicates (`78.0 s` in rep 1). Inspect both diffs and verifier outputs directly in `swebench-hard51-artifacts.tar.gz` under `rep1/instance_ansible__ansible-b748edea457a4576847a1027567812__{blastradius,baseline}/`.
+Task `instance_ansible__ansible-b748edea457a4576847a1027567812` asks to implement `prepare_multipart(fields)` in `lib/ansible/module_utils/urls.py`. Baseline fails `test/units/module_utils/urls/test_prepare_multipart.py::test_prepare_multipart` in all three replicates (`45/46` tests passed, `0/3` resolved; rep 1 wall time `85.1 s`). In the BlastRadius arm, the agent calls `agent_brief` on `lib/ansible/module_utils/urls.py` (`152` caller files, `5` direct callee files) and runs `verify_diff` (`11.21 ms` across `16` direct callers and `12` tests), passing `46/46` required tests across all `3/3` replicates (`78.0 s` in rep 1). Both diffs and verifier outputs are in `swebench-hard51-artifacts.tar.gz` under `rep1/instance_ansible__ansible-b748edea457a4576847a1027567812__{blastradius,baseline}/`.
 
 *Note on run batches:* The 612 trials reflect the committed ledger in `swebench_pro_hard51_3rep.json` (across the initial run batches and a targeted prompt-and-gate refinement pass on non-3/3 BlastRadius tasks). Every trial's exact unified diff and official `PatchReplay` output is archived in `swebench-hard51-v1` and checked byte-for-byte by `verify_hard51.py`.
 
