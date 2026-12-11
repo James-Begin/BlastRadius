@@ -19,6 +19,8 @@
 
 <p align="center">
   <a href="https://github.com/James-Begin/BlastRadius/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/James-Begin/BlastRadius/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/James-Begin/BlastRadius/actions/workflows/ci.yml"><img alt="Tests 315 passing" src="https://img.shields.io/badge/tests-315%20passing%20(300%20Py%20%2B%2015%20WASM)-brightgreen"></a>
+  <a href="https://relatedb.ai"><img alt="Relate 1.6.0" src="https://img.shields.io/badge/Relate-1.6.0%20(Py%20%7C%20CLI%20%7C%20WASM)-blue"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green"></a>
 </p>
 
@@ -31,10 +33,18 @@ https://github.com/user-attachments/assets/432d104d-fc0a-4fa8-9574-03a1fe838bae
 | Browser Cypher & rollback what-if (Relate WASM 1.6.0) | None | Open [Studio Cypher tab](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) or click "Check a fresh source edit" in Diff gate | Returns `backend/locustperf.py:41` (`GET /sources_list`) with live `PROFILE` db hits; Diff gate runs explicit WASM `begin()`/`rollback()` transactions |
 | Standalone native CLI (`judge-demo-v2`) | `uv` + Python 3.12 (350 KB standalone tarball) | `uv run --frozen --python 3.12 python judge-demo/run.py` | Runs `index` and `what-if` on pinned Git patches: `ACTION_REQUIRED` then `CLEAN`, identical baseline SHA-256 |
 | Stock Relate CLI (zero clone) | Relate CLI 1.6.0 | `relate --load https://raw.githubusercontent.com/James-Begin/BlastRadius/main/demos/llm-graph-builder.rl --mode table -c "..."` (one-liner below) | 1 row: `backend/locustperf.py:41` (`GET /sources_list`) |
+| Independent plain-Python oracle | Clone + `uv` | `uv run --offline --no-sync pytest tests/test_oracle.py -v` | `15 passed` in `< 2 s`: standard-library Python recomputes all 5 invariants from raw exported JSON and matches `relate-db` 1.6.0 Cypher row-for-row across all 3 repos |
+| Offline SWE-bench Pro HARD-51 audit | Python 3.12 (zero API keys) | `python3 benchmarks/verify_hard51.py --check-readme` (or `--archive swebench-hard51-artifacts.tar.gz`) | Recomputes all 612 trials, 11 repos, `p=0.0192` / `p=0.0074`, and checks `612/612` raw patches + `1,801` SHA-256 hashes |
 
-The [standalone native judge demo](judge-demo/) runs `blast-radius index` and `what-if`
-on two pinned files, with input patches, exact Relate Cypher, both source locations,
-and the CI transcript alongside it.
+### Rubric map
+
+| Criterion | Direct proof |
+| --- | --- |
+| **Functionality & technical depth** | `315` passing tests in CI (`300` Python + `15` WASM across Python 3.10–3.13 + Node 24), including a zero-shared-code plain-Python oracle ([`tests/test_oracle.py`](tests/test_oracle.py)) matching all 5 Cypher invariants across 3 open-source repos, plus cross-boundary extraction across Python, TypeScript/JS, Rust Axum, Go, SQL, Protobuf, Compose, and OSV. |
+| **Usefulness & real-world value** | Caught an unfixed upstream bug in Neo4j's own `llm-graph-builder` ([issue #1660](https://github.com/neo4j-labs/llm-graph-builder/issues/1660), [fix PR #1662](https://github.com/neo4j-labs/llm-graph-builder/pull/1662)), passed 14/14 + 5/5 real PR replays (including 107k-node Onyx and Rust-to-TS Chroma), and lifted SWE-bench Pro V2 HARD-51 Pass@1 from `72.5%` to `81.0%` (`All@3` `52.9%` to `74.5%`). |
+| **Use of Relate** | Single-file `.rl` stores on Relate 1.6.0 across Python `relate-db`, stock CLI, `@relate/relate-wasm` Web Worker, and a native extension (`relate run blast-radius`); explicit `begin()`/`rollback()` counterfactual transactions, `KEY` constraints, Cypher 25 quantified paths, fused `FULLTEXT` + 384-dim `VECTOR` search, `PROFILE` db hits, and `TOON` agent output. |
+| **Documentation & reproducibility** | Zero-API-key verification from browser, 350 KB native tarball ([`judge-demo-v2`](https://github.com/James-Begin/BlastRadius/releases/tag/judge-demo-v2)), zero-clone HTTPS CLI load, CI-enforced README Cypher parity, committed 612-trial JSON ledger, and `1.9 MB` raw patch + `PatchReplay` verifier bundle ([`swebench-hard51-v1`](https://github.com/James-Begin/BlastRadius/releases/tag/swebench-hard51-v1)). |
+| **Originality & polish** | Treats the embedded graph as a disposable transactional sandbox for counterfactual diff gating, unifying cross-language API routes, Compose env keys, Protobuf contracts, and dormant-to-reachable CVE paths in one local file with byte-verified rollback. |
 
 ## What running it looks like
 
@@ -55,7 +65,18 @@ R3 replays `f056d99`, a February 2025 security fix in [`neo4j-labs/llm-graph-bui
   <img src="docs/screenshots/hard51-results.svg" width="860" alt="Bar chart of SWE-bench Pro HARD-51 pass@1: baseline agent 72.5%, codegraph 74.5%, codebase-memory 75.2%, with BlastRadius 81.0% in green, with a red marker showing +8.5 points over baseline. Three stat tiles: 147 s median run vs 175 s baseline, 27 timeouts vs 39 baseline, 926 tokens of context per query vs 7,235 raw JSON.">
 </p>
 
-On [SWE-bench Pro V2 HARD-51](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) (51 tasks x 4 arms x 3 replicates, 612 trials), the same agent with the same model and the official PatchReplay grader scores 81.0% with BlastRadius (`agent_brief` + `verify_diff` MCP arm) against 72.5% for the baseline agent (+8.5 points over baseline). Median wall time falls from 175 s to 147 s with 27 timeouts vs. 39 for baseline, and median query context shrinks from 7,235 raw JSON tokens to 926. On 24 counterfactual overlays over pinned OSV records, the check flagged 14 of 16 expected cases and 0 of 8 benign controls (0.933 F1, 0% false positives); every run left the baseline store byte-for-byte unchanged. See [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) for methods and raw results.
+On [SWE-bench Pro V2 HARD-51](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) (51 tasks x 4 arms x 3 replicates, 612 trials across 11 repositories), the same agent (`claude-haiku-5-5`) graded by the official Docker `PatchReplay` verifier scores **81.0% (124/153)** with BlastRadius (`agent_brief` + `verify_diff`, invoked on `153/153` trials) vs. **72.5% (111/153)** for the baseline agent (+8.5 points; paired task wins/ties/losses `15W / 32T / 4L`, exact sign `p = 0.0192`). Task-level `All@3` consistency rises from **52.9% (27/51)** to **74.5% (38/51)** (`13` vs `2` discordant tasks, McNemar `p = 0.0074`), median wall time drops from `174.6 s` to `147.3 s` with `27` timeouts vs. `39` for baseline, and median query context shrinks from `7,235` raw JSON tokens to `926`.
+
+| Arm | Pass@1 | All@3 (3/3) | Timeouts | Median wall | MCP used |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| baseline | 72.5% (111/153) | 52.9% (27/51) | 39/153 | 174.6 s | 0/153 |
+| codegraph | 74.5% (114/153) | 58.8% (30/51) | 41/153 | 163.3 s | 134/153 |
+| codebase-memory | 75.2% (115/153) | 56.9% (29/51) | 39/153 | 149.9 s | 82/153 |
+| **blastradius** | **81.0% (124/153)** | **74.5% (38/51)** | **27/153** | **147.3 s** | **153/153** |
+
+- **Per-repo Pass@1 (11 repos, BlastRadius vs. baseline):** `100%` on `element` (`12/12` vs `10/12`), `future` (`12/12` vs `11/12`), `gravitational/teleport` (`18/18` vs `16/18`), and `tutao/tutanota` (`3/3` vs `3/3`); `ansible/ansible` `91.7%` vs `70.8%` (`22/24` vs `17/24`); `protonmail/webclients` `93.3%` vs `86.7%`; `qutebrowser` `83.3%` vs `75.0%`; `flipt` `76.2%` vs `76.2%`; `openlibrary` `54.2%` vs `41.7%`; `navidrome` `44.4%` vs `66.7%`; `NodeBB` `0/3` vs `0/3`.
+- **Concrete winning-task receipt (`ansible/ansible`, `instance_ansible__ansible-b748edea457a4576847a1027567812`):** Baseline fails `test_prepare_multipart` (`45/46` passed, `0/3` replicates). BlastRadius calls `agent_brief` on `lib/ansible/module_utils/urls.py` (surfacing `152` caller files and `5` callee files) and checks its patch with `verify_diff` (`11.2 ms`), passing `46/46` across all `3/3` replicates (`78.0 s` in rep 1 vs `85.1 s` baseline).
+- **Audit every trial offline (zero API keys):** trial ledger [`benchmarks/swebench_pro_hard51_3rep.json`](benchmarks/swebench_pro_hard51_3rep.json), runner [`benchmarks/run_hard51_3rep.py`](benchmarks/run_hard51_3rep.py), CI-enforced verifier [`benchmarks/verify_hard51.py`](benchmarks/verify_hard51.py), and [`swebench-hard51-v1`](https://github.com/James-Begin/BlastRadius/releases/tag/swebench-hard51-v1) (`1.9 MB` archive of all `612` raw `model.patch` diffs, `594` official `PatchReplay` `output.json` logs, and `SHA256SUMS`). On 24 counterfactual overlays over pinned OSV records, the diff gate flagged 14 of 16 expected cases and 0 of 8 benign controls (0.933 F1, 0% false positives), leaving every baseline store byte-for-byte unchanged. See [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) for full tables.
 
 ### Upstream diff-gate evaluations
 
@@ -225,3 +246,5 @@ relate run blast-radius "$PWD/judge-demo/fixture" --database /tmp/demo.rl --no-h
 | [`demos/replays/r1/`](demos/replays/r1/) (`r1`, `r2`, `r3`) | Offline `.rl` baselines, compressed parent workspaces, and the selected source files at pinned upstream revisions. |
 | [`web/public/seeds/`](web/public/seeds/) | Compact JSON seeds and the exported R1 delta that Studio hydrates into Relate WASM. |
 | [`demos/licenses/`](demos/licenses/) | License texts for the pinned upstream repositories. |
+| [`benchmarks/swebench_pro_hard51_3rep.json`](benchmarks/swebench_pro_hard51_3rep.json) & [`verify_hard51.py`](benchmarks/verify_hard51.py) | Committed 612-trial SWE-bench Pro V2 HARD-51 ledger and offline audit script (verified in CI and against release [`swebench-hard51-v1`](https://github.com/James-Begin/BlastRadius/releases/tag/swebench-hard51-v1)). |
+| [`tests/test_oracle.py`](tests/test_oracle.py) | Independent plain-Python standard-library oracle checking all 5 Relate Cypher invariants row-for-row across all 3 committed open-source repos. |

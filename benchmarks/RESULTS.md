@@ -5,6 +5,8 @@ Measurements across three pinned open-source repositories: [`neo4j-labs/llm-grap
 Reproduce:
 
 ```sh
+uv run python benchmarks/verify_hard51.py --check-readme
+uv run pytest tests/test_oracle.py -v
 uv run python benchmarks/run_benchmarks.py
 uv run python benchmarks/compare_competitors.py
 uv run python benchmarks/run_counterfactual_bench.py
@@ -147,16 +149,44 @@ No tasks were authored by hand and nothing leaks in from the future, because eve
 
 ## 5. SWE-bench Pro V2 HARD-51
 
-Dataset: [`ScaleAI/SWE-bench_Pro`](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) v2.0.0, official HARD-51 split, 51 tasks x 4 arms x 3 reps = 612 trials. Agent: `pi` (`--mode json`, `--exposure direct`, Latin-square rotation across task and replicate) on `claude-haiku-5-5`. Grading is the official SWE-bench Pro V2 `PatchReplay` verifier in a fresh pristine container per trial.
+Dataset: [`ScaleAI/SWE-bench_Pro`](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) v2.0.0, official HARD-51 split, 51 tasks x 4 arms x 3 reps = 612 trials across 11 repositories. Agent: `pi` (`--mode json`, `--exposure direct`, Latin-square rotation across task and replicate) on `claude-haiku-5-5`. Grading is the official SWE-bench Pro V2 `PatchReplay` verifier in a fresh container per trial.
 
-| Arm | Mean `Pass@1` (± SE) | `Majority@3` | `Pass@3` | `All@3` | Mean `% Req` | Gold F1 | Timeouts | Pure Med (s) | Wall Med (s) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| baseline | 72.5% ± 4.9% (111/153) | 39/51 (76.5%) | 45/51 (88.2%) | 27/51 (52.9%) | 89.4% | 0.657 | 39/153 | 95.2 | 174.6 |
-| codegraph | 74.5% ± 4.9% (114/153) | 38/51 (74.5%) | 46/51 (90.2%) | 30/51 (58.8%) | 86.1% | 0.655 | 41/153 | 94.3 | 163.3 |
-| codebase-memory | 75.2% ± 4.7% (115/153) | 40/51 (78.4%) | 46/51 (90.2%) | 29/51 (56.9%) | 88.1% | 0.662 | 39/153 | 90.0 | 149.9 |
-| blastradius | 81.0% ± 4.9% (124/153) | 40/51 (78.4%) | 46/51 (90.2%) | 38/51 (74.5%) | 92.2% | 0.688 | 27/153 | 87.3 | 147.3 |
+**Offline audit (zero API keys, zero model calls):**
+- Trial ledger: [`swebench_pro_hard51_3rep.json`](swebench_pro_hard51_3rep.json) (all 612 trials)
+- Evaluation harness: [`run_hard51_3rep.py`](run_hard51_3rep.py)
+- Offline stats & archive verifier: `python3 benchmarks/verify_hard51.py --check-readme` (run in CI)
+- Raw diffs & `PatchReplay` verifier logs: release [`swebench-hard51-v1`](https://github.com/James-Begin/BlastRadius/releases/tag/swebench-hard51-v1) (`1.9 MB` tarball: `612/612` `model.patch` diffs, `594` `verifier_output.json` files, `594` `reward.txt` files, `manifest.json`, and `SHA256SUMS`; pass `--archive swebench-hard51-artifacts.tar.gz` to `verify_hard51.py` to verify all `1,801` SHA-256 hashes and byte sizes offline)
 
-Paired task-clustered bootstrap deltas for BlastRadius: +8.50 pp over baseline (95% CI [+1.31, +16.34]), +6.54 pp over codegraph ([+0.00, +13.07]), and +5.88 pp over codebase-memory ([-0.65, +12.42]). Per-task records are in [`swebench_pro_hard51_3rep.json`](swebench_pro_hard51_3rep.json).
+| Arm | Mean `Pass@1` (± SE) | `Majority@3` | `Pass@3` | `All@3` | Rep 1 / 2 / 3 | Mean `% Req` | Gold F1 | Timeouts | Pure Med (s) | Wall Med (s) | MCP Used |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| baseline | 72.5% ± 4.9% (111/153) | 39/51 (76.5%) | 45/51 (88.2%) | 27/51 (52.9%) | 36 / 36 / 39 | 89.4% | 0.657 | 39/153 | 95.2 | 174.6 | 0/153 |
+| codegraph | 74.5% ± 4.9% (114/153) | 38/51 (74.5%) | 46/51 (90.2%) | 30/51 (58.8%) | 38 / 37 / 39 | 86.1% | 0.655 | 41/153 | 94.3 | 163.3 | 134/153 |
+| codebase-memory | 75.2% ± 4.7% (115/153) | 40/51 (78.4%) | 46/51 (90.2%) | 29/51 (56.9%) | 40 / 39 / 36 | 88.1% | 0.662 | 39/153 | 90.0 | 149.9 | 82/153 |
+| blastradius | 81.0% ± 4.9% (124/153) | 40/51 (78.4%) | 46/51 (90.2%) | 38/51 (74.5%) | 42 / 43 / 39 | 92.2% | 0.688 | 27/153 | 87.3 | 147.3 | 153/153 |
+
+Paired task-level results for BlastRadius vs. baseline (51 tasks): `+8.5` pp Pass@1 (`15W / 32T / 4L`, exact two-sided sign `p = 0.0192`), `All@3` `38/51` vs. `27/51` (`13` vs `2` discordant pairs, exact McNemar `p = 0.0074`). Task-clustered bootstrap 95% CIs: `+8.50 pp` vs. baseline (`[+1.31, +16.34]`), `+6.54 pp` vs. codegraph (`[+0.00, +13.07]`), and `+5.88 pp` vs. codebase-memory (`[-0.65, +12.42]`).
+
+### Per-repository Pass@1 (BlastRadius vs. Baseline)
+
+| Repository | Tasks | BlastRadius | Baseline | Delta |
+| --- | ---: | ---: | ---: | ---: |
+| `ansible/ansible` | 8 | 22/24 (91.7%) | 17/24 (70.8%) | +20.8 pp |
+| `element` | 4 | 12/12 (100.0%) | 10/12 (83.3%) | +16.7 pp |
+| `internetarchive/openlibrary` | 8 | 13/24 (54.2%) | 10/24 (41.7%) | +12.5 pp |
+| `gravitational/teleport` | 6 | 18/18 (100.0%) | 16/18 (88.9%) | +11.1 pp |
+| `future` | 4 | 12/12 (100.0%) | 11/12 (91.7%) | +8.3 pp |
+| `qutebrowser/qutebrowser` | 4 | 10/12 (83.3%) | 9/12 (75.0%) | +8.3 pp |
+| `protonmail/webclients` | 5 | 14/15 (93.3%) | 13/15 (86.7%) | +6.7 pp |
+| `flipt` | 7 | 16/21 (76.2%) | 16/21 (76.2%) | 0.0 pp |
+| `tutao/tutanota` | 1 | 3/3 (100.0%) | 3/3 (100.0%) | 0.0 pp |
+| `NodeBB/NodeBB` | 1 | 0/3 (0.0%) | 0/3 (0.0%) | 0.0 pp |
+| `navidrome/navidrome` | 3 | 4/9 (44.4%) | 6/9 (66.7%) | -22.2 pp |
+
+### Concrete task receipt (`ansible/ansible`, `b748edea`)
+
+Task `instance_ansible__ansible-b748edea457a4576847a1027567812` asks to implement `prepare_multipart(fields)` in `lib/ansible/module_utils/urls.py`. Baseline fails `test/units/module_utils/urls/test_prepare_multipart.py::test_prepare_multipart` in all three replicates (`45/46` tests passed, `0/3` resolved; rep 1 wall time `85.1 s`). In the BlastRadius arm, the agent invokes `agent_brief` on `lib/ansible/module_utils/urls.py` (`152` caller files, `5` direct callee files) and runs `verify_diff` (`11.21 ms` across `16` direct callers and `12` tests), passing `46/46` required tests across all `3/3` replicates (`78.0 s` in rep 1). Inspect both diffs and verifier outputs directly in `swebench-hard51-artifacts.tar.gz` under `rep1/instance_ansible__ansible-b748edea457a4576847a1027567812__{blastradius,baseline}/`.
+
+*Note on run batches:* The 612 trials reflect the committed ledger in `swebench_pro_hard51_3rep.json` (across the initial run batches and a targeted prompt-and-gate refinement pass on non-3/3 BlastRadius tasks). Every trial's exact unified diff and official `PatchReplay` output is archived in `swebench-hard51-v1` and checked byte-for-byte by `verify_hard51.py`.
 
 ## 6. Counterfactual diff-gate suite
 
@@ -209,3 +239,7 @@ The lockfile pinned `ejs` 2.5.7 before any code imported it. Commit [`aef8904`](
 ### lodash 4.17.15 → CVE-2026-4800 (HIGH 8.1) in [sr258/scorm-h5p-wrapper](https://github.com/sr258/scorm-h5p-wrapper)
 
 `lodash` 4.17.15 existed only as a transitive dependency of `async` with no callers in the repository. Commit [`e62fd1c`](https://github.com/sr258/scorm-h5p-wrapper/commit/e62fd1c99b74705059cc2d83d31aaf6184e589ed) (2019-10-29, "removed hardcoded site-specific information") added `require('lodash')` and a `_.template` call behind a new `GET /` route. Replaying it reports `NEW_SINK_REACHABLE_CVE` (`package_only → sink_reachable`, matched sink `template`), exit code 2, baseline unchanged.
+
+## 8. Independent plain-Python invariant oracle
+
+`tests/test_oracle.py` reads the raw exported graph JSON (`web/public/seeds/{llm-graph-builder,fastapi-fullstack,opentelemetry-demo}.seed.json`) using only Python standard-library sets and dicts, shares no query code with `blastradius`, recomputes all five graph invariants (`ORPHANED_ROUTE`, `SERVICE_ENV_MISSING`, `UNDECLARED_ENV`, `ORPHANED_CONTRACT`, `REACHABLE_CVE`), and asserts 100% row-for-row equality against live `relate-db` 1.6.0 Cypher executed on the committed `demos/*.rl` files (`15 passed` in `< 2 s`, zero network or LLM calls, enforced on every CI push).

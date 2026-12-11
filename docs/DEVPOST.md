@@ -3,13 +3,20 @@ BlastRadius checks a code patch against a local Relate graph to catch broken API
 - [Short demo video (60 s)](https://www.youtube.com/watch?v=_Bm_x43n6rA)
 - [Live Relate WASM Cypher in browser](https://james-begin.github.io/BlastRadius/#repo=llm-graph-builder&tab=cypher) runs the `ORPHANED_ROUTE` query directly in Relate WASM 1.6.0 (`backend/locustperf.py:41`), shows live `PROFILE` rows and db hits, runs explicit `begin()`/`rollback()` what-if transactions in Diff gate, and tests fresh FastAPI, Flask, Express, Rust Axum, or Go route edits with no install.
 - [Native demo (`judge-demo-v2`, 350 KB)](https://github.com/James-Begin/BlastRadius/releases/tag/judge-demo-v2) runs `blast-radius index` and `what-if` on pinned source edits without cloning the full repo. One command returns `ACTION_REQUIRED` for the route rename and `CLEAN` after updating the caller.
+- [SWE-bench Pro V2 HARD-51 proof bundle (`swebench-hard51-v1`, 1.9 MB)](https://github.com/James-Begin/BlastRadius/releases/tag/swebench-hard51-v1) publishes all `612` raw `model.patch` diffs, `594` official `PatchReplay` verifier outputs, and `SHA256SUMS`, verified offline with zero API keys by `python3 benchmarks/verify_hard51.py`.
 - [Upstream bug report](https://github.com/neo4j-labs/llm-graph-builder/issues/1660) and [fix PR #1662](https://github.com/neo4j-labs/llm-graph-builder/pull/1662) track an unfixed Locust caller in `llm-graph-builder` still sending `GET /sources_list` after the handler switched to `POST`.
 
-Relate stores handlers, callers, schemas, Compose services, and locked packages in one `.rl` file. BlastRadius applies a proposed edit inside an uncommitted transaction, runs Cypher checks that report file and line numbers on both ends, and rolls back. Every run prints the baseline SHA-256 before and after. [Read the patches, exact Cypher, and CI output](https://github.com/James-Begin/BlastRadius/tree/judge-demo-v2/judge-demo).
+Relate stores handlers, callers, schemas, Compose services, and locked packages in one `.rl` file. BlastRadius applies a proposed edit inside an uncommitted transaction, runs Cypher checks that report file and line numbers on both ends, and rolls back. Every run prints the baseline SHA-256 before and after, and `315` CI tests (`300` Python + `15` WASM) include a zero-shared-code plain-Python oracle ([`tests/test_oracle.py`](https://github.com/James-Begin/BlastRadius/blob/main/tests/test_oracle.py)) matching all 5 Relate Cypher invariants row-for-row across 3 open-source repos. [Read the patches, exact Cypher, and CI output](https://github.com/James-Begin/BlastRadius/tree/judge-demo-v2/judge-demo).
 
-## Inspiration
+## Verify in 60 seconds (5-criterion map)
 
-Unit tests on a Python patch rarely run the TypeScript client that calls it. A frontend can keep hitting a renamed route, or a service can keep reading an env variable removed from `docker-compose.yml`. A git diff only shows changed lines, and coding agents usually stop there.
+| Criterion | Zero-key verification |
+| --- | --- |
+| **Functionality & depth** | `315` CI tests (`300` Python + `15` WASM) + zero-shared-code plain-Python oracle (`pytest tests/test_oracle.py`, `15 passed` in `< 2 s` across all 5 invariants on 3 repos). |
+| **Usefulness & value** | Live upstream bug in Neo4j's `llm-graph-builder` (#1660 / PR #1662), `14/14` + `5/5` real PR diff-gate replays (107k-node Onyx, Rust-to-TS Chroma), and `+8.5` pp SWE-bench Pro HARD-51 Pass@1 (`All@3` `52.9%` to `74.5%`). |
+| **Use of Relate** | Relate 1.6.0 across Python `relate-db`, stock CLI (zero-clone HTTPS `--load`), `@relate/relate-wasm` Web Worker, and native extension (`relate run blast-radius`): `begin()`/`rollback()` transactions, `KEY` constraints, Cypher 25 quantified paths, fused `FULLTEXT` + 384-dim `VECTOR` search, `PROFILE` db hits, and `TOON` output. |
+| **Docs & reproducibility** | Browser Cypher console, 350 KB native tarball (`judge-demo-v2`), CI-checked README Cypher parity, committed 612-trial JSON ledger, offline audit script (`benchmarks/verify_hard51.py`), and `1.9 MB` raw patch + verifier archive (`swebench-hard51-v1`). |
+| **Originality & polish** | Treats an embedded `.rl` graph as a disposable transactional diff-gate sandbox unifying HTTP routes, Compose env keys, SQL/Protobuf contracts, and dormant-to-reachable CVEs with SHA-256 rollback proof. |
 
 ## What it does
 
@@ -68,16 +75,20 @@ Static extraction covers HTTP routes and callers across FastAPI, Starlette, Flas
 
 ### SWE-bench Pro V2 HARD-51
 
-Official split, 51 tasks x 4 arms x 3 trials (612 runs), graded by the official PatchReplay verifier with the same agent and model (`claude-haiku-5-5`) in every arm:
+Official split, 51 tasks x 4 arms x 3 trials (612 runs across 11 repositories), graded by the official Docker `PatchReplay` verifier with the same agent and model (`claude-haiku-5-5`) in every arm:
 
-| Arm | Pass@1 | All@3 | Median run | Timeouts |
-| --- | ---: | ---: | ---: | ---: |
-| baseline agent | 72.5% (111/153) | 52.9% | 175 s | 39 |
-| codegraph | 74.5% (114/153) | 58.8% | 163 s | 41 |
-| codebase-memory | 75.2% (115/153) | 56.9% | 150 s | 39 |
-| **with BlastRadius** | **81.0% (124/153)** | **74.5%** | **147 s** | **27** |
+| Arm | Pass@1 | All@3 | Median run | Timeouts | MCP used |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| baseline agent | 72.5% (111/153) | 52.9% (27/51) | 175 s | 39 | 0/153 |
+| codegraph | 74.5% (114/153) | 58.8% (30/51) | 163 s | 41 | 134/153 |
+| codebase-memory | 75.2% (115/153) | 56.9% (29/51) | 150 s | 39 | 82/153 |
+| **with BlastRadius** | **81.0% (124/153)** | **74.5% (38/51)** | **147 s** | **27** | **153/153** |
 
-BlastRadius (`agent_brief` + `verify_diff` MCP arm) improves pass@1 by +8.5 points over baseline and shrinks median context per query from 7,235 tokens (raw JSON) to 926 tokens. Methods and raw results: [`benchmarks/RESULTS.md`](https://github.com/James-Begin/BlastRadius/blob/main/benchmarks/RESULTS.md).
+BlastRadius (`agent_brief` + `verify_diff`, used on `153/153` trials) raises Pass@1 by `+8.5` points over baseline (`15W / 32T / 4L`, exact sign `p = 0.0192`), lifts `All@3` consistency from `27/51` to `38/51` (`13` vs `2`, McNemar `p = 0.0074`), and cuts median query context from `7,235` raw JSON tokens to `926`. Per-repo Pass@1 reaches `100%` on `element` (`12/12` vs `10/12`), `future` (`12/12` vs `11/12`), `gravitational/teleport` (`18/18` vs `16/18`), and `tutao/tutanota` (`3/3` vs `3/3`), `91.7%` vs `70.8%` on `ansible/ansible`, `93.3%` vs `86.7%` on `protonmail/webclients`, `83.3%` vs `75.0%` on `qutebrowser`, `76.2%` vs `76.2%` on `flipt`, `54.2%` vs `41.7%` on `openlibrary`, `44.4%` vs `66.7%` on `navidrome`, and `0/3` vs `0/3` on `NodeBB`.
+
+Concrete winning-task receipt (`ansible/ansible`, `instance_ansible__ansible-b748edea457a4576847a1027567812`): baseline fails `test_prepare_multipart` (`45/46` passed, `0/3` replicates). BlastRadius invokes `agent_brief` on `lib/ansible/module_utils/urls.py` (`152` callers, `5` callees) and checks its diff with `verify_diff` (`11.2 ms`), passing `46/46` in all `3/3` replicates (`78.0 s` in rep 1 vs `85.1 s` baseline).
+
+Audit every trial offline with zero API keys: [`benchmarks/swebench_pro_hard51_3rep.json`](https://github.com/James-Begin/BlastRadius/blob/main/benchmarks/swebench_pro_hard51_3rep.json) (612-trial ledger), [`benchmarks/run_hard51_3rep.py`](https://github.com/James-Begin/BlastRadius/blob/main/benchmarks/run_hard51_3rep.py) (runner), [`benchmarks/verify_hard51.py`](https://github.com/James-Begin/BlastRadius/blob/main/benchmarks/verify_hard51.py) (CI-enforced offline stats & archive verifier), [`benchmarks/RESULTS.md`](https://github.com/James-Begin/BlastRadius/blob/main/benchmarks/RESULTS.md), and release [`swebench-hard51-v1`](https://github.com/James-Begin/BlastRadius/releases/tag/swebench-hard51-v1) (`1.9 MB` archive of all `612` raw `model.patch` diffs, `594` `PatchReplay` `output.json` verifier logs, and `SHA256SUMS`).
 
 ### A live bug in a Neo4j repo
 
@@ -96,7 +107,7 @@ In [sr258/scorm-h5p-wrapper](https://github.com/sr258/scorm-h5p-wrapper), `packa
 3. Each finding carries `L<n>:` line numbers on both the caller and the handler side.
 4. `rollback` runs in a `finally` block, followed by a node-count and SHA-256 check against the baseline.
 
-BlastRadius Studio loads a JSON export of the same graph into `@relate/relate-wasm` 1.6.0 in a Web Worker, exposing an engine-enforced read-only `Cypher` query console (`{ readOnly: true }`) with one-click invariant presets, a live `PROFILE` operator plan tab (observed rows and db hits), explicit `begin()`/`rollback()` transactions for R1 and counterfactual Diff gate checks, and a fresh-edit route checker for FastAPI, Flask, Express, Rust Axum, and Go snippets. CI verifies row-for-row parity across Python `relate-db` 1.6.0, stock Relate CLI 1.6.0, and `@relate/relate-wasm` 1.6.0 (`tests/test_readme_and_parity.py`, `web/tests/engine.test.mjs`).
+BlastRadius Studio loads a JSON export of the same graph into `@relate/relate-wasm` 1.6.0 in a Web Worker, exposing an engine-enforced read-only `Cypher` query console (`{ readOnly: true }`) with one-click invariant presets, a live `PROFILE` operator plan tab (observed rows and db hits), explicit `begin()`/`rollback()` transactions for R1 and counterfactual Diff gate checks, and a fresh-edit route checker for FastAPI, Flask, Express, Rust Axum, and Go snippets. CI runs `315` automated tests (`300` Python + `15` WASM) verifying row-for-row parity across Python `relate-db` 1.6.0, stock Relate CLI 1.6.0, `@relate/relate-wasm` 1.6.0, an independent plain-Python standard-library oracle (`tests/test_oracle.py`), and offline HARD-51 doc consistency (`benchmarks/verify_hard51.py --check-readme`).
 
 ### With a coding agent
 

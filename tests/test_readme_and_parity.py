@@ -117,3 +117,14 @@ def test_stock_relate_cli_matches_python_on_readme_queries():
         py_rows = _run_python_query(LGB_DB, query)
         cli_rows = _run_cli_query(binary, LGB_DB, query)
         assert cli_rows == py_rows, f"CLI vs Python parity mismatch for {marker}"
+
+
+def test_hard51_offline_verifier_matches_docs():
+    proc = subprocess.run(
+        ["python3", str(ROOT / "benchmarks" / "verify_hard51.py"), "--check-readme"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"verify_hard51.py failed:\n{proc.stdout}\n{proc.stderr}"
